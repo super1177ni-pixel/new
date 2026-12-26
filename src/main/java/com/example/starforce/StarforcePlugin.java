@@ -392,6 +392,26 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         return Registry.ATTRIBUTE.get(NamespacedKey.minecraft(key));
     }
 
+    private void removeOurModifier(ItemMeta meta, Attribute attribute) {
+        if (attribute == null) return;
+        Collection<AttributeModifier> existing = meta.getAttributeModifiers(attribute);
+        if (existing == null || existing.isEmpty()) return;
+        for (AttributeModifier modifier : new ArrayList<>(existing)) {
+            if (modifier.getKey().equals(modKey)) {
+                meta.removeAttributeModifier(attribute, modifier);
+            }
+        }
+    }
+
+    private void addBonus(ItemMeta meta, String attrKey, double value, AttributeModifier.Operation op, EquipmentSlotGroup slot, int stars) {
+        Attribute attribute = attr(attrKey);
+        if (attribute == null) return;
+        removeOurModifier(meta, attribute);
+        if (stars > 0) {
+            meta.addAttributeModifier(attribute, new AttributeModifier(modKey, value, op, slot));
+        }
+    }
+
     private void setStarsAndStats(ItemStack item, int stars) {
         ItemMeta meta = item.getItemMeta();
         if (meta == null) return;
@@ -404,42 +424,34 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         meta.setLore(lore);
 
         String name = item.getType().name();
-        Attribute targetAttr = null;
-        AttributeModifier.Operation op = AttributeModifier.Operation.ADD_NUMBER;
-        EquipmentSlotGroup slot = EquipmentSlotGroup.HAND;
-        double amount = 0;
 
         if (name.endsWith("_SWORD")) {
-            targetAttr = attr("attack_speed");
-            amount = stars * 0.15;
-            slot = EquipmentSlotGroup.MAINHAND;
+            // 기존 공격속도 유지 + 대미지 크게 증가
+            addBonus(meta, "attack_speed", stars * 0.20, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
+            addBonus(meta, "attack_damage", stars * 3.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
+        } else if (name.endsWith("_AXE")) {
+            addBonus(meta, "attack_damage", stars * 4.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
+            addBonus(meta, "mining_efficiency", stars * 1.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
+        } else if (name.endsWith("_PICKAXE")) {
+            // 곡괭이 모루 스타포스 효과: 채광 효율 + 대미지 보너스
+            addBonus(meta, "mining_efficiency", stars * 2.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
+            addBonus(meta, "attack_damage", stars * 1.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
         } else if (name.endsWith("_HELMET")) {
-            targetAttr = attr("armor_toughness");
-            amount = stars * 0.5;
-            slot = EquipmentSlotGroup.HEAD;
+            addBonus(meta, "armor", stars * 2.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.HEAD, stars);
+            addBonus(meta, "armor_toughness", stars * 1.2, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.HEAD, stars);
+            addBonus(meta, "max_health", stars * 2.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.HEAD, stars);
         } else if (name.endsWith("_CHESTPLATE")) {
-            targetAttr = attr("max_health");
-            amount = stars * 1.0;
-            slot = EquipmentSlotGroup.CHEST;
+            addBonus(meta, "armor", stars * 2.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.CHEST, stars);
+            addBonus(meta, "max_health", stars * 4.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.CHEST, stars);
+            addBonus(meta, "armor_toughness", stars * 1.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.CHEST, stars);
         } else if (name.endsWith("_LEGGINGS")) {
-            targetAttr = attr("knockback_resistance");
-            amount = Math.min(1.0, stars * 0.08);
-            slot = EquipmentSlotGroup.LEGS;
+            addBonus(meta, "armor", stars * 2.2, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.LEGS, stars);
+            addBonus(meta, "knockback_resistance", Math.min(0.9, stars * 0.12), AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.LEGS, stars);
+            addBonus(meta, "max_health", stars * 2.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.LEGS, stars);
         } else if (name.endsWith("_BOOTS")) {
-            targetAttr = attr("movement_speed");
-            amount = stars * 0.015;
-            op = AttributeModifier.Operation.ADD_SCALAR;
-            slot = EquipmentSlotGroup.FEET;
-        }
-
-        if (targetAttr != null) {
-            meta.removeAttributeModifier(targetAttr);
-            if (stars > 0) {
-                meta.addAttributeModifier(
-                        targetAttr,
-                        new AttributeModifier(modKey, amount, op, slot)
-                );
-            }
+            addBonus(meta, "armor", stars * 1.8, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.FEET, stars);
+            addBonus(meta, "movement_speed", stars * 0.04, AttributeModifier.Operation.ADD_SCALAR, EquipmentSlotGroup.FEET, stars);
+            addBonus(meta, "safe_fall_distance", stars * 1.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.FEET, stars);
         }
 
         item.setItemMeta(meta);
@@ -448,7 +460,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
     private List<Enchantment> getEnchantPool(ItemStack item) {
         List<Enchantment> pool = new ArrayList<>();
         for (Enchantment ench : Registry.ENCHANTMENT) {
-            if (ench.canEnchantItem(item) && (INCLUDE_CURSED_ENCHANTS || !ench.isCursed())) {
+            if (INCLUDE_CURSED_ENCHANTS || !ench.isCursed()) {
                 pool.add(ench);
             }
         }
