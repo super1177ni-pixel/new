@@ -3,6 +3,7 @@ package com.example.starforce;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.GameMode;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Particle;
@@ -15,10 +16,12 @@ import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.enchantments.Enchantment;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
@@ -200,6 +203,39 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
         doubleJumpReady.remove(event.getPlayer().getUniqueId());
+    }
+
+    // 10강 칼로 몹/플레이어를 때릴 때 번개 + 추가 데미지
+    @EventHandler
+    public void onSwordHit(EntityDamageByEntityEvent event) {
+        if (!(event.getDamager() instanceof Player player)) return;
+        if (!(event.getEntity() instanceof LivingEntity target)) return;
+
+        ItemStack weapon = player.getInventory().getItemInMainHand();
+        if (!weapon.getType().name().endsWith("_SWORD")) return;
+
+        int stars = getStars(weapon);
+        if (stars < MAX_STARS) return;
+
+        player.getWorld().strikeLightningEffect(target.getLocation());
+        target.damage(6.0, player);
+    }
+
+    // 10강 칼로 허공에 휘두를 때 바라보는 방향 8칸 앞에 번개 연출
+    @EventHandler
+    public void onSwordSwing(PlayerInteractEvent event) {
+        if (event.getAction() != Action.LEFT_CLICK_AIR) return;
+        if (event.getHand() != EquipmentSlot.HAND) return;
+
+        Player player = event.getPlayer();
+        ItemStack weapon = player.getInventory().getItemInMainHand();
+        if (!weapon.getType().name().endsWith("_SWORD")) return;
+
+        int stars = getStars(weapon);
+        if (stars < MAX_STARS) return;
+
+        Location targetLoc = player.getEyeLocation().add(player.getLocation().getDirection().multiply(8));
+        player.getWorld().strikeLightningEffect(targetLoc);
     }
 
     @EventHandler
@@ -518,6 +554,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         if (name.endsWith("_SWORD")) {
             addBonus(meta, "attack_speed", stars * 0.20, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "attack_damage", stars * 3.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
+            if (stars >= MAX_STARS) {
+                lore.add(1, ChatColor.AQUA + "특수 효과: 휘두를 때마다 번개 발동!");
+            }
         } else if (name.endsWith("_AXE")) {
             addBonus(meta, "attack_damage", stars * 4.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "mining_efficiency", stars * 1.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
