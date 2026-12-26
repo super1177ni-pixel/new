@@ -71,7 +71,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
     private static final double SPEAR_SONIC_DAMAGE = 10.0;
     private static final double TRIDENT_LIGHTNING_DAMAGE = 30.0;
     private static final double TRIDENT_FLIGHT_RADIUS = 1.6;
-    private static final double TRIDENT_FLIGHT_DAMAGE = 10.0;
+    private static final double TRIDENT_FLIGHT_DAMAGE = 16.0;
     private static final double SPEAR_SUCCESS_MULTIPLIER = 0.65;
     private static final long SPEAR_RIGHT_CLICK_COOLDOWN_MS = 1200L;
 
@@ -167,7 +167,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
                         if (push.lengthSquared() > 0.001) {
                             target.setVelocity(push.normalize().multiply(0.45));
                         }
-                        world.playSound(loc, Sound.ENTITY_TRIDENT_THUNDER, 0.35f, 1.6f);
+                        world.playSound(loc, Sound.ENTITY_LIGHTNING_BOLT_THUNDER, 0.35f, 1.6f);
                     }
                 }
             }
@@ -417,7 +417,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
                     extra.setDamage(totalArrowDamage);
                     extra.setCritical(originalArrow.isCritical());
                     extra.setFireTicks(originalArrow.getFireTicks());
-                    extra.setKnockbackStrength(originalArrow.getKnockbackStrength());
                     extra.setPickupStatus(AbstractArrow.PickupStatus.CREATIVE_ONLY);
                     extra.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
                 }
