@@ -1,0 +1,8 @@
+name: StarforceSystem
+version: 1.1
+main: com.example.starforce.StarforcePlugin
+api-version: '1.21'
+commands:
+  sf:
+    description: 스타포스 및 주문서 명령어
+    usage: /sf give <enchant|enhance> [개수] | /sf info
