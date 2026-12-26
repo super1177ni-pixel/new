@@ -16,6 +16,8 @@ import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.enchantments.Enchantment;
+import org.bukkit.entity.AbstractArrow;
+import org.bukkit.entity.Arrow;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -23,6 +25,8 @@ import org.bukkit.event.block.Action;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.EntityShootBowEvent;
+import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
@@ -46,9 +50,10 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
 
     private static final int MAX_STARS = 10;
     private static final int MAX_ENCHANT_LINES = 5;
-    private static final double LINE_EXPAND_CHANCE = 0.25; // 인챈트 시 줄이 늘어날 확률 (25%)
+    private static final double LINE_EXPAND_CHANCE = 0.25;
     private static final boolean INCLUDE_CURSED_ENCHANTS = false;
-    private static final double SWORD_LIFESTEAL_RATIO = 0.20; // 10강 검 흡혈 비율 (20%)
+    private static final double SWORD_LIFESTEAL_RATIO = 0.20;
+    private static final float BOW_EXPLOSION_POWER = 2.0f;
 
     private static final String ENCHANT_GUI_TITLE = ChatColor.DARK_PURPLE + "마법부여대 - 옵션 재설정";
     private static final String ENHANCE_GUI_TITLE = ChatColor.DARK_GRAY + "모루 - 스타포스 강화";
@@ -56,23 +61,22 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
     private NamespacedKey starKey;
     private NamespacedKey enchantLinesKey;
     private NamespacedKey scrollTypeKey;
+    private NamespacedKey explosiveArrowKey;
 
-    // 더블 점프 상태 관리 (10강 레깅스 전용)
     private final Set<UUID> doubleJumpReady = new HashSet<>();
-    // 3x3 채굴 재귀 방지
     private final Set<UUID> mining3x3 = new HashSet<>();
 
     private static final double[][] RATES = {
-            {0.95, 0.00}, // 0 -> 1
-            {0.90, 0.00}, // 1 -> 2
-            {0.85, 0.00}, // 2 -> 3
-            {0.80, 0.01}, // 3 -> 4
-            {0.75, 0.01}, // 4 -> 5
-            {0.70, 0.02}, // 5 -> 6
-            {0.60, 0.03}, // 6 -> 7
-            {0.50, 0.05}, // 7 -> 8
-            {0.40, 0.08}, // 8 -> 9
-            {0.30, 0.12}  // 9 -> 10
+            {0.95, 0.00},
+            {0.90, 0.00},
+            {0.85, 0.00},
+            {0.80, 0.01},
+            {0.75, 0.01},
+            {0.70, 0.02},
+            {0.60, 0.03},
+            {0.50, 0.05},
+            {0.40, 0.08},
+            {0.30, 0.12}
     };
 
     @Override
@@ -80,11 +84,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         this.starKey = new NamespacedKey(this, "starforce_level");
         this.enchantLinesKey = new NamespacedKey(this, "enchant_lines");
         this.scrollTypeKey = new NamespacedKey(this, "scroll_type");
+        this.explosiveArrowKey = new NamespacedKey(this, "explosive_arrow");
 
         Objects.requireNonNull(getCommand("sf")).setExecutor(this);
         Bukkit.getPluginManager().registerEvents(this, this);
 
-        // 2초(40틱)마다 투구 스타포스 성급에 따라 체력 자동 회복 (+ 10강 시 독 상태이상 제거)
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             for (Player player : Bukkit.getOnlinePlayers()) {
                 if (player.isDead()) continue;
@@ -94,7 +98,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
                 int stars = getStars(helmet);
                 if (stars <= 0) continue;
 
-                // 10강 투구 착용 시 독 포션 효과 제거
                 if (stars >= MAX_STARS && player.hasPotionEffect(PotionEffectType.POISON)) {
                     player.removePotionEffect(PotionEffectType.POISON);
                 }
@@ -105,7 +108,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
                         : 20.0;
 
                 if (player.getHealth() < maxHp) {
-                    double healAmount = stars * 0.25; // 10성 기준 2초마다 2.5(하트 1.25칸) 회복
+                    double healAmount = stars * 0.25;
                     player.setHealth(Math.min(maxHp, player.getHealth() + healAmount));
                 }
             }
@@ -120,7 +123,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         }
 
         if (args.length == 0) {
-            player.sendMessage(ChatColor.YELLOW + "사용법: /sf give <enchant|enhance> [개수] | /sf info");
+            player.sendMessage(ChatColor.YELLOW + "사용법: /sf give <enchant|enhance> [개수] | /sf max | /sf setstar <0-10> | /sf info");
             return true;
         }
 
@@ -130,6 +133,38 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             int lines = getEnchantLines(item);
             player.sendMessage(ChatColor.AQUA + "현재 스타포스: " + "★".repeat(stars) + "☆".repeat(MAX_STARS - stars) + " (" + stars + "/" + MAX_STARS + ")");
             player.sendMessage(ChatColor.LIGHT_PURPLE + "현재 인챈트 줄 수: " + lines + "줄 / 최대 " + MAX_ENCHANT_LINES + "줄");
+            return true;
+        }
+
+        if (args[0].equalsIgnoreCase("max")) {
+            ItemStack item = player.getInventory().getItemInMainHand();
+            if (!isTargetEquipment(item.getType())) {
+                player.sendMessage(ChatColor.RED + "손에 강화 가능한 장비를 들어주세요.");
+                return true;
+            }
+            setStarsAndStats(item, MAX_STARS);
+            player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1f, 1.2f);
+            player.sendMessage(ChatColor.GOLD + "손에 든 장비가 " + MAX_STARS + "★로 설정되었습니다!");
+            return true;
+        }
+
+        if (args[0].equalsIgnoreCase("setstar") && args.length >= 2) {
+            ItemStack item = player.getInventory().getItemInMainHand();
+            if (!isTargetEquipment(item.getType())) {
+                player.sendMessage(ChatColor.RED + "손에 강화 가능한 장비를 들어주세요.");
+                return true;
+            }
+            int targetStars;
+            try {
+                targetStars = Integer.parseInt(args[1]);
+            } catch (NumberFormatException e) {
+                player.sendMessage(ChatColor.RED + "0부터 10 사이의 숫자를 입력하세요.");
+                return true;
+            }
+            targetStars = Math.max(0, Math.min(MAX_STARS, targetStars));
+            setStarsAndStats(item, targetStars);
+            player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1.2f);
+            player.sendMessage(ChatColor.GOLD + "스타포스가 " + targetStars + "★로 설정되었습니다!");
             return true;
         }
 
@@ -153,11 +188,53 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             return true;
         }
 
-        player.sendMessage(ChatColor.YELLOW + "사용법: /sf give <enchant|enhance> [개수] | /sf info");
+        player.sendMessage(ChatColor.YELLOW + "사용법: /sf give <enchant|enhance> [개수] | /sf max | /sf setstar <0-10> | /sf info");
         return true;
     }
 
-    // 10강 검: 공격 시 입힌 피해량의 20% 흡혈
+    @EventHandler
+    public void onBowShoot(EntityShootBowEvent event) {
+        if (!(event.getEntity() instanceof Player player)) return;
+        ItemStack bow = event.getBow();
+        if (bow == null || bow.getType() != Material.BOW) return;
+        if (getStars(bow) < MAX_STARS) return;
+        if (!(event.getProjectile() instanceof Arrow originalArrow)) return;
+
+        originalArrow.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
+
+        Vector baseVelocity = originalArrow.getVelocity();
+        double speed = baseVelocity.length();
+        double[] angles = {-16, -12, -8, -4, 4, 8, 12, 16};
+
+        for (double deg : angles) {
+            Vector dir = baseVelocity.clone().rotateAroundY(Math.toRadians(deg)).normalize().multiply(speed);
+            Arrow extra = player.launchProjectile(Arrow.class, dir);
+            extra.setDamage(originalArrow.getDamage());
+            extra.setCritical(originalArrow.isCritical());
+            extra.setFireTicks(originalArrow.getFireTicks());
+            extra.setKnockbackStrength(originalArrow.getKnockbackStrength());
+            extra.setPickupStatus(AbstractArrow.PickupStatus.CREATIVE_ONLY);
+            extra.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
+        }
+    }
+
+    @EventHandler
+    public void onExplosiveArrowHit(ProjectileHitEvent event) {
+        if (!(event.getEntity() instanceof Arrow arrow)) return;
+        Byte flag = arrow.getPersistentDataContainer().get(explosiveArrowKey, PersistentDataType.BYTE);
+        if (flag == null || flag != (byte) 1) return;
+
+        Player shooter = (arrow.getShooter() instanceof Player p) ? p : null;
+        arrow.getWorld().createExplosion(
+                arrow.getLocation(),
+                BOW_EXPLOSION_POWER,
+                false,
+                false,
+                shooter
+        );
+        arrow.remove();
+    }
+
     @EventHandler
     public void onSwordLifesteal(EntityDamageByEntityEvent event) {
         if (event.isCancelled()) return;
@@ -182,13 +259,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         }
     }
 
-    // 10강 방어구 면역 효과: 투구(화염+독), 갑옷(폭발), 부츠(낙하)
     @EventHandler
     public void onSpecialDamageImmunity(EntityDamageEvent event) {
         if (!(event.getEntity() instanceof Player player)) return;
         EntityDamageEvent.DamageCause cause = event.getCause();
 
-        // 10강 부츠: 낙하 데미지 면역
         if (cause == EntityDamageEvent.DamageCause.FALL) {
             ItemStack boots = player.getInventory().getBoots();
             if (boots != null && boots.getType().name().endsWith("_BOOTS") && getStars(boots) >= MAX_STARS) {
@@ -197,7 +272,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             return;
         }
 
-        // 10강 투구: 화염 및 독 데미지 면역
         if (cause == EntityDamageEvent.DamageCause.FIRE
                 || cause == EntityDamageEvent.DamageCause.FIRE_TICK
                 || cause == EntityDamageEvent.DamageCause.LAVA
@@ -213,7 +287,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             return;
         }
 
-        // 10강 갑옷: 폭발 데미지 0 (완전 면역)
         if (cause == EntityDamageEvent.DamageCause.ENTITY_EXPLOSION
                 || cause == EntityDamageEvent.DamageCause.BLOCK_EXPLOSION) {
             ItemStack chest = player.getInventory().getChestplate();
@@ -223,7 +296,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         }
     }
 
-    // 10강 곡괭이: 3x3 범위 채굴 (웅크리고 캘 때는 1칸만 채굴)
     @EventHandler
     public void onPickaxeBreak(BlockBreakEvent event) {
         Player player = event.getPlayer();
@@ -267,7 +339,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         }
     }
 
-    // 10강 레깅스 착용 여부 확인
     private boolean hasMaxStarLeggings(Player player) {
         ItemStack leggings = player.getInventory().getLeggings();
         return leggings != null
@@ -289,7 +360,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             return;
         }
 
-        // 땅에 닿아 있으면 더블 점프 재충전
         if (player.isOnGround()) {
             doubleJumpReady.add(player.getUniqueId());
             if (!player.getAllowFlight()) {
@@ -649,13 +719,15 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             addBonus(meta, "attack_damage", stars * 4.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "mining_efficiency", stars * 1.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
         } else if (name.equals("MACE")) {
-            // 철퇴: 높은 공격력 + 공격속도 보너스
             addBonus(meta, "attack_damage", stars * 4.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "attack_speed", stars * 0.12, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
         } else if (name.equals("TRIDENT") || name.endsWith("_SPEAR") || name.equals("SPEAR")) {
-            // 창(삼지창/창 계열): 공격력 + 공격속도 보너스
             addBonus(meta, "attack_damage", stars * 3.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "attack_speed", stars * 0.20, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
+        } else if (item.getType() == Material.BOW) {
+            if (stars >= MAX_STARS) {
+                lore.add(1, ChatColor.AQUA + "특수 효과: 화살 9발 동시 발사 + 착탄 폭발!");
+            }
         } else if (name.endsWith("_PICKAXE")) {
             addBonus(meta, "mining_efficiency", stars * 2.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "attack_damage", stars * 1.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
@@ -663,16 +735,14 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
                 lore.add(1, ChatColor.AQUA + "특수 효과: 3x3 범위 채굴 (웅크리면 1칸)");
             }
         } else if (name.endsWith("_HELMET")) {
-            // 모자: 방어력 + 방어 강도 (체력 자동 회복은 스케줄러로 적용)
             addBonus(meta, "armor", stars * 2.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.HEAD, stars);
             addBonus(meta, "armor_toughness", stars * 1.2, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.HEAD, stars);
             if (stars >= MAX_STARS) {
-                lore.add(1, ChatColor.AQUA + "특수 효과: 2초마다 체력 " + String.format("%.2f", stars * 0.25) + " 자동 회복 / 화염·독 면역");
+                lore.add(1, ChatColor.AQUA + "특수 효과: 2초마다 체력 " + String.format("%.2f", stars * 0.25) + " 회복 + 화염·독 완전 면역!");
             } else if (stars > 0) {
                 lore.add(1, ChatColor.AQUA + "특수 효과: 2초마다 체력 " + String.format("%.2f", stars * 0.25) + " 자동 회복");
             }
         } else if (name.endsWith("_CHESTPLATE")) {
-            // 갑옷: 방어력 + 최대 체력 + 방어 강도
             addBonus(meta, "armor", stars * 2.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.CHEST, stars);
             addBonus(meta, "max_health", stars * 4.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.CHEST, stars);
             addBonus(meta, "armor_toughness", stars * 1.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.CHEST, stars);
@@ -680,7 +750,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
                 lore.add(1, ChatColor.AQUA + "특수 효과: 폭발 데미지 완전 면역!");
             }
         } else if (name.endsWith("_LEGGINGS")) {
-            // 레깅스: 방어력 + 넉백 저항 + 점프력 (+ 10강 시 더블 점프)
             addBonus(meta, "armor", stars * 2.2, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.LEGS, stars);
             addBonus(meta, "knockback_resistance", Math.min(0.9, stars * 0.12), AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.LEGS, stars);
             addBonus(meta, "jump_strength", stars * 0.05, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.LEGS, stars);
@@ -688,7 +757,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
                 lore.add(1, ChatColor.AQUA + "특수 효과: 공중에서 더블 점프 가능!");
             }
         } else if (name.endsWith("_BOOTS")) {
-            // 부츠: 방어력 + 이동 속도 + 낙하 데미지 완화 (+ 10강 시 낙하 데미지 완전 면역)
             addBonus(meta, "armor", stars * 1.8, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.FEET, stars);
             addBonus(meta, "movement_speed", stars * 0.07, AttributeModifier.Operation.ADD_SCALAR, EquipmentSlotGroup.FEET, stars);
             addBonus(meta, "safe_fall_distance", stars * 1.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.FEET, stars);
