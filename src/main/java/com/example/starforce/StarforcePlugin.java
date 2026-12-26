@@ -2,8 +2,10 @@ package com.example.starforce;
 
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
+import org.bukkit.GameMode;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.Particle;
 import org.bukkit.Registry;
 import org.bukkit.Sound;
 import org.bukkit.attribute.Attribute;
@@ -19,6 +21,9 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerToggleFlightEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.EquipmentSlotGroup;
 import org.bukkit.inventory.Inventory;
@@ -27,6 +32,7 @@ import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.util.Vector;
 
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
@@ -44,7 +50,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
     private NamespacedKey starKey;
     private NamespacedKey enchantLinesKey;
     private NamespacedKey scrollTypeKey;
-    private NamespacedKey modKey;
+
+    // 더블 점프 상태 관리 (10강 레깅스 전용)
+    private final Set<UUID> doubleJumpReady = new HashSet<>();
 
     private static final double[][] RATES = {
             {0.95, 0.00}, // 0 -> 1
@@ -64,10 +72,31 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         this.starKey = new NamespacedKey(this, "starforce_level");
         this.enchantLinesKey = new NamespacedKey(this, "enchant_lines");
         this.scrollTypeKey = new NamespacedKey(this, "scroll_type");
-        this.modKey = new NamespacedKey(this, "starforce_bonus");
 
         Objects.requireNonNull(getCommand("sf")).setExecutor(this);
         Bukkit.getPluginManager().registerEvents(this, this);
+
+        // 2초(40틱)마다 투구 스타포스 성급에 따라 체력 자동 회복
+        Bukkit.getScheduler().runTaskTimer(this, () -> {
+            for (Player player : Bukkit.getOnlinePlayers()) {
+                if (player.isDead()) continue;
+                ItemStack helmet = player.getInventory().getHelmet();
+                if (helmet == null || !helmet.getType().name().endsWith("_HELMET")) continue;
+
+                int stars = getStars(helmet);
+                if (stars <= 0) continue;
+
+                Attribute maxHpAttr = attr("max_health");
+                double maxHp = (maxHpAttr != null && player.getAttribute(maxHpAttr) != null)
+                        ? Objects.requireNonNull(player.getAttribute(maxHpAttr)).getValue()
+                        : 20.0;
+
+                if (player.getHealth() < maxHp) {
+                    double healAmount = stars * 0.25; // 10성 기준 2초마다 2.5(하트 1.25칸) 회복
+                    player.setHealth(Math.min(maxHp, player.getHealth() + healAmount));
+                }
+            }
+        }, 40L, 40L);
     }
 
     @Override
@@ -113,6 +142,64 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
 
         player.sendMessage(ChatColor.YELLOW + "사용법: /sf give <enchant|enhance> [개수] | /sf info");
         return true;
+    }
+
+    // 10강 레깅스 착용 여부 확인
+    private boolean hasMaxStarLeggings(Player player) {
+        ItemStack leggings = player.getInventory().getLeggings();
+        return leggings != null
+                && leggings.getType().name().endsWith("_LEGGINGS")
+                && getStars(leggings) >= MAX_STARS;
+    }
+
+    @EventHandler
+    public void onPlayerMove(PlayerMoveEvent event) {
+        Player player = event.getPlayer();
+        if (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR) {
+            return;
+        }
+
+        if (!hasMaxStarLeggings(player)) {
+            if (doubleJumpReady.remove(player.getUniqueId())) {
+                player.setAllowFlight(false);
+            }
+            return;
+        }
+
+        // 땅에 닿아 있으면 더블 점프 재충전
+        if (player.isOnGround()) {
+            doubleJumpReady.add(player.getUniqueId());
+            if (!player.getAllowFlight()) {
+                player.setAllowFlight(true);
+            }
+        }
+    }
+
+    @EventHandler
+    public void onToggleFlight(PlayerToggleFlightEvent event) {
+        Player player = event.getPlayer();
+        if (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR) {
+            return;
+        }
+
+        if (!hasMaxStarLeggings(player)) return;
+
+        if (doubleJumpReady.contains(player.getUniqueId())) {
+            event.setCancelled(true);
+            doubleJumpReady.remove(player.getUniqueId());
+            player.setAllowFlight(false);
+            player.setFlying(false);
+
+            Vector jump = player.getLocation().getDirection().multiply(0.45).setY(0.75);
+            player.setVelocity(jump);
+            player.getWorld().playSound(player.getLocation(), Sound.ENTITY_WIND_CHARGE_WIND_BURST, 0.9f, 1.3f);
+            player.getWorld().spawnParticle(Particle.CLOUD, player.getLocation(), 12, 0.3, 0.1, 0.3, 0.05);
+        }
+    }
+
+    @EventHandler
+    public void onPlayerQuit(PlayerQuitEvent event) {
+        doubleJumpReady.remove(event.getPlayer().getUniqueId());
     }
 
     @EventHandler
@@ -368,9 +455,12 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
                 || name.endsWith("_CHESTPLATE")
                 || name.endsWith("_LEGGINGS")
                 || name.endsWith("_BOOTS")
+                || name.equals("MACE")
+                || name.equals("TRIDENT")
+                || name.endsWith("_SPEAR")
+                || name.equals("SPEAR")
                 || type == Material.BOW
                 || type == Material.CROSSBOW
-                || type == Material.TRIDENT
                 || type == Material.SHIELD
                 || type == Material.FISHING_ROD;
     }
@@ -392,12 +482,12 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         return Registry.ATTRIBUTE.get(NamespacedKey.minecraft(key));
     }
 
-    private void removeOurModifier(ItemMeta meta, Attribute attribute) {
+    private void removeOurModifier(ItemMeta meta, Attribute attribute, NamespacedKey key) {
         if (attribute == null) return;
         Collection<AttributeModifier> existing = meta.getAttributeModifiers(attribute);
         if (existing == null || existing.isEmpty()) return;
         for (AttributeModifier modifier : new ArrayList<>(existing)) {
-            if (modifier.getKey().equals(modKey)) {
+            if (modifier.getKey().equals(key)) {
                 meta.removeAttributeModifier(attribute, modifier);
             }
         }
@@ -406,9 +496,10 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
     private void addBonus(ItemMeta meta, String attrKey, double value, AttributeModifier.Operation op, EquipmentSlotGroup slot, int stars) {
         Attribute attribute = attr(attrKey);
         if (attribute == null) return;
-        removeOurModifier(meta, attribute);
+        NamespacedKey slotKey = new NamespacedKey(this, "starforce_" + slot.toString().toLowerCase() + "_" + attrKey);
+        removeOurModifier(meta, attribute, slotKey);
         if (stars > 0) {
-            meta.addAttributeModifier(attribute, new AttributeModifier(modKey, value, op, slot));
+            meta.addAttributeModifier(attribute, new AttributeModifier(slotKey, value, op, slot));
         }
     }
 
@@ -419,41 +510,56 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         meta.getPersistentDataContainer().set(starKey, PersistentDataType.INTEGER, stars);
 
         List<String> lore = meta.hasLore() ? new ArrayList<>(Objects.requireNonNull(meta.getLore())) : new ArrayList<>();
-        lore.removeIf(line -> line.startsWith(ChatColor.GOLD + "스타포스:"));
+        lore.removeIf(line -> line.startsWith(ChatColor.GOLD + "스타포스:") || line.startsWith(ChatColor.AQUA + "특수 효과:"));
         lore.add(0, ChatColor.GOLD + "스타포스: " + "★".repeat(stars) + "☆".repeat(MAX_STARS - stars));
-        meta.setLore(lore);
 
         String name = item.getType().name();
 
         if (name.endsWith("_SWORD")) {
-            // 기존 공격속도 유지 + 대미지 크게 증가
             addBonus(meta, "attack_speed", stars * 0.20, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "attack_damage", stars * 3.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
         } else if (name.endsWith("_AXE")) {
             addBonus(meta, "attack_damage", stars * 4.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "mining_efficiency", stars * 1.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
+        } else if (name.equals("MACE")) {
+            // 철퇴: 높은 공격력 + 공격속도 보너스
+            addBonus(meta, "attack_damage", stars * 4.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
+            addBonus(meta, "attack_speed", stars * 0.12, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
+        } else if (name.equals("TRIDENT") || name.endsWith("_SPEAR") || name.equals("SPEAR")) {
+            // 창(삼지창/창 계열): 공격력 + 공격속도 보너스
+            addBonus(meta, "attack_damage", stars * 3.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
+            addBonus(meta, "attack_speed", stars * 0.20, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
         } else if (name.endsWith("_PICKAXE")) {
-            // 곡괭이 모루 스타포스 효과: 채광 효율 + 대미지 보너스
             addBonus(meta, "mining_efficiency", stars * 2.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "attack_damage", stars * 1.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
         } else if (name.endsWith("_HELMET")) {
+            // 모자: 방어력 + 방어 강도 (체력 자동 회복은 스케줄러로 적용)
             addBonus(meta, "armor", stars * 2.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.HEAD, stars);
             addBonus(meta, "armor_toughness", stars * 1.2, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.HEAD, stars);
-            addBonus(meta, "max_health", stars * 2.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.HEAD, stars);
+            if (stars > 0) {
+                lore.add(1, ChatColor.AQUA + "특수 효과: 2초마다 체력 " + String.format("%.2f", stars * 0.25) + " 자동 회복");
+            }
         } else if (name.endsWith("_CHESTPLATE")) {
+            // 갑옷: 방어력 + 최대 체력 + 방어 강도
             addBonus(meta, "armor", stars * 2.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.CHEST, stars);
             addBonus(meta, "max_health", stars * 4.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.CHEST, stars);
             addBonus(meta, "armor_toughness", stars * 1.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.CHEST, stars);
         } else if (name.endsWith("_LEGGINGS")) {
+            // 레깅스: 방어력 + 넉백 저항 + 점프력 (+ 10강 시 더블 점프)
             addBonus(meta, "armor", stars * 2.2, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.LEGS, stars);
             addBonus(meta, "knockback_resistance", Math.min(0.9, stars * 0.12), AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.LEGS, stars);
-            addBonus(meta, "max_health", stars * 2.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.LEGS, stars);
+            addBonus(meta, "jump_strength", stars * 0.05, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.LEGS, stars);
+            if (stars >= MAX_STARS) {
+                lore.add(1, ChatColor.AQUA + "특수 효과: 공중에서 더블 점프 가능!");
+            }
         } else if (name.endsWith("_BOOTS")) {
+            // 부츠: 방어력 + 이동 속도(상향) + 낙하 데미지 완화
             addBonus(meta, "armor", stars * 1.8, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.FEET, stars);
-            addBonus(meta, "movement_speed", stars * 0.04, AttributeModifier.Operation.ADD_SCALAR, EquipmentSlotGroup.FEET, stars);
+            addBonus(meta, "movement_speed", stars * 0.07, AttributeModifier.Operation.ADD_SCALAR, EquipmentSlotGroup.FEET, stars);
             addBonus(meta, "safe_fall_distance", stars * 1.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.FEET, stars);
         }
 
+        meta.setLore(lore);
         item.setItemMeta(meta);
     }
 
