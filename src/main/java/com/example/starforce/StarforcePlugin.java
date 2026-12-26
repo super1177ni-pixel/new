@@ -66,14 +66,16 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
     private static final boolean INCLUDE_CURSED_ENCHANTS = false;
     private static final double SWORD_LIFESTEAL_RATIO = 0.20;
 
-    // 창(워든 초음파) & 삼지창(궤적 감전 + 번개 30) 밸런스 상수
+    // 창(워든 초음파 40) & 삼지창(궤적 감전 16 + 번개 30) 밸런스 상수
     private static final double SPEAR_SONIC_RADIUS = 3.5;
-    private static final double SPEAR_SONIC_DAMAGE = 10.0;
+    private static final double SPEAR_SONIC_DAMAGE = 40.0;
     private static final double TRIDENT_LIGHTNING_DAMAGE = 30.0;
+    private static final double TRIDENT_LIGHTNING_RADIUS = 3.0;
     private static final double TRIDENT_FLIGHT_RADIUS = 1.6;
     private static final double TRIDENT_FLIGHT_DAMAGE = 16.0;
     private static final double SPEAR_SUCCESS_MULTIPLIER = 0.65;
     private static final long SPEAR_RIGHT_CLICK_COOLDOWN_MS = 1200L;
+    private static final long TRIDENT_RIGHT_CLICK_COOLDOWN_MS = 1200L;
 
     // 활 & 폭발 밸런스 상수
     private static final double BOW_DAMAGE_PER_STAR = 3.0;
@@ -112,6 +114,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
     private final Set<UUID> helmetEffectsApplied = new HashSet<>();
     private final Map<UUID, Long> lastSpearJumpTimeMs = new HashMap<>();
     private final Map<UUID, Long> lastSpearSonicTimeMs = new HashMap<>();
+    private final Map<UUID, Long> lastTridentLightningTimeMs = new HashMap<>();
     private final Set<UUID> spearEffectGuard = new HashSet<>();
     private final Map<UUID, Set<UUID>> tridentFlightHitEntities = new HashMap<>();
 
@@ -542,6 +545,33 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         }
     }
 
+    private void triggerTridentLightningArea(Player attacker, Location center) {
+        if (attacker != null && spearEffectGuard.contains(attacker.getUniqueId())) return;
+        if (attacker != null) spearEffectGuard.add(attacker.getUniqueId());
+
+        try {
+            World world = center.getWorld();
+            if (world == null) return;
+
+            world.strikeLightningEffect(center);
+            world.spawnParticle(Particle.ELECTRIC_SPARK, center.clone().add(0, 1, 0), 32, 1.0, 1.0, 1.0, 0.18);
+            world.playSound(center, Sound.ENTITY_LIGHTNING_BOLT_IMPACT, 1.0f, 1.05f);
+
+            for (Entity entity : world.getNearbyEntities(center, TRIDENT_LIGHTNING_RADIUS, TRIDENT_LIGHTNING_RADIUS, TRIDENT_LIGHTNING_RADIUS)) {
+                if (!(entity instanceof LivingEntity target)) continue;
+                if (attacker != null && target.getUniqueId().equals(attacker.getUniqueId())) continue;
+
+                if (attacker != null) {
+                    target.damage(TRIDENT_LIGHTNING_DAMAGE, attacker);
+                } else {
+                    target.damage(TRIDENT_LIGHTNING_DAMAGE);
+                }
+            }
+        } finally {
+            if (attacker != null) spearEffectGuard.remove(attacker.getUniqueId());
+        }
+    }
+
     private void triggerWardenSonicBoom(Player attacker, Location rawCenter) {
         if (attacker != null && spearEffectGuard.contains(attacker.getUniqueId())) return;
         if (attacker != null) spearEffectGuard.add(attacker.getUniqueId());
@@ -752,6 +782,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         helmetEffectsApplied.remove(id);
         lastSpearJumpTimeMs.remove(id);
         lastSpearSonicTimeMs.remove(id);
+        lastTridentLightningTimeMs.remove(id);
         spearEffectGuard.remove(id);
     }
 
@@ -781,6 +812,25 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
                 openEnhanceGui(player, handItem);
                 return;
             }
+        }
+
+        if (handItem.getType() == Material.TRIDENT && getStars(handItem) >= MAX_STARS) {
+            long now = System.currentTimeMillis();
+            long last = lastTridentLightningTimeMs.getOrDefault(player.getUniqueId(), 0L);
+            if (now - last < TRIDENT_RIGHT_CLICK_COOLDOWN_MS) return;
+            lastTridentLightningTimeMs.put(player.getUniqueId(), now);
+
+            RayTraceResult hit = player.getWorld().rayTraceBlocks(
+                    player.getEyeLocation(),
+                    player.getEyeLocation().getDirection(),
+                    64.0
+            );
+            Location targetLoc = (hit != null)
+                    ? hit.getHitPosition().toLocation(player.getWorld())
+                    : player.getEyeLocation().add(player.getEyeLocation().getDirection().multiply(24.0));
+
+            triggerTridentLightningArea(player, targetLoc);
+            return;
         }
 
         if (isPlainSpear(handItem.getType()) && getStars(handItem) >= MAX_STARS) {
@@ -1124,9 +1174,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             addBonus(meta, "attack_damage", stars * 3.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "attack_speed", stars * 0.20, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             if (type == Material.TRIDENT) {
-                lore.add(1, ChatColor.AQUA + "특수 효과: 비행 궤적 감전 · 적중 시 번개 낙뢰(피해 30) · 투척/귀환 피해 적용!");
+                lore.add(1, ChatColor.AQUA + "특수 효과: 우클릭/적중 번개(30) · 비행 궤적 감전(16) · 투척/귀환 피해 적용!");
             } else if (stars >= MAX_STARS) {
-                lore.add(1, ChatColor.AQUA + "특수 효과: 워든 초음파 + 공중 무한 점프!");
+                lore.add(1, ChatColor.AQUA + "특수 효과: 워든 초음파(40) + 공중 무한 점프!");
             }
         } else if (type == Material.BOW) {
             if (stars >= MAX_STARS) {
