@@ -17,9 +17,11 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
+import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.EquipmentSlotGroup;
+import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -32,28 +34,35 @@ import java.util.concurrent.ThreadLocalRandom;
 public class StarforcePlugin extends JavaPlugin implements CommandExecutor, Listener {
 
     private static final int MAX_STARS = 10;
+    private static final int MAX_ENCHANT_LINES = 5;
+    private static final double LINE_EXPAND_CHANCE = 0.25; // 인챈트 시 줄이 늘어날 확률 (25%)
     private static final boolean INCLUDE_CURSED_ENCHANTS = false;
 
+    private static final String ENCHANT_GUI_TITLE = ChatColor.DARK_PURPLE + "마법부여대 - 옵션 재설정";
+    private static final String ENHANCE_GUI_TITLE = ChatColor.DARK_GRAY + "모루 - 스타포스 강화";
+
     private NamespacedKey starKey;
+    private NamespacedKey enchantLinesKey;
     private NamespacedKey scrollTypeKey;
     private NamespacedKey modKey;
 
     private static final double[][] RATES = {
-            {0.95, 0.00},
-            {0.90, 0.00},
-            {0.85, 0.00},
-            {0.80, 0.01},
-            {0.75, 0.01},
-            {0.70, 0.02},
-            {0.60, 0.03},
-            {0.50, 0.05},
-            {0.40, 0.08},
-            {0.30, 0.12}
+            {0.95, 0.00}, // 0 -> 1
+            {0.90, 0.00}, // 1 -> 2
+            {0.85, 0.00}, // 2 -> 3
+            {0.80, 0.01}, // 3 -> 4
+            {0.75, 0.01}, // 4 -> 5
+            {0.70, 0.02}, // 5 -> 6
+            {0.60, 0.03}, // 6 -> 7
+            {0.50, 0.05}, // 7 -> 8
+            {0.40, 0.08}, // 8 -> 9
+            {0.30, 0.12}  // 9 -> 10
     };
 
     @Override
     public void onEnable() {
         this.starKey = new NamespacedKey(this, "starforce_level");
+        this.enchantLinesKey = new NamespacedKey(this, "enchant_lines");
         this.scrollTypeKey = new NamespacedKey(this, "scroll_type");
         this.modKey = new NamespacedKey(this, "starforce_bonus");
 
@@ -76,7 +85,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         if (args[0].equalsIgnoreCase("info")) {
             ItemStack item = player.getInventory().getItemInMainHand();
             int stars = getStars(item);
+            int lines = getEnchantLines(item);
             player.sendMessage(ChatColor.AQUA + "현재 스타포스: " + "★".repeat(stars) + "☆".repeat(MAX_STARS - stars) + " (" + stars + "/" + MAX_STARS + ")");
+            player.sendMessage(ChatColor.LIGHT_PURPLE + "현재 인챈트 줄 수: " + lines + "줄 / 최대 " + MAX_ENCHANT_LINES + "줄");
             return true;
         }
 
@@ -116,21 +127,122 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         Player player = event.getPlayer();
         ItemStack handItem = player.getInventory().getItemInMainHand();
 
-        if (blockType == Material.ENCHANTING_TABLE) {
-            if (!isTargetEquipment(handItem.getType())) return;
-            event.setCancelled(true);
+        if (!isTargetEquipment(handItem.getType())) return;
 
+        if (blockType == Material.ENCHANTING_TABLE) {
+            event.setCancelled(true);
+            openEnchantGui(player, handItem);
+        } else if (blockType == Material.ANVIL || blockType == Material.CHIPPED_ANVIL || blockType == Material.DAMAGED_ANVIL) {
+            event.setCancelled(true);
+            if (handItem.getEnchantments().isEmpty()) {
+                player.sendMessage(ChatColor.RED + "먼저 마법부여대에서 인챈트를 해야 강화할 수 있습니다!");
+                return;
+            }
+            openEnhanceGui(player, handItem);
+        }
+    }
+
+    private void openEnchantGui(Player player, ItemStack handItem) {
+        Inventory gui = Bukkit.createInventory(null, 27, ENCHANT_GUI_TITLE);
+        fillBorder(gui, Material.PURPLE_STAINED_GLASS_PANE);
+
+        int lines = getEnchantLines(handItem);
+        gui.setItem(13, handItem.clone());
+
+        ItemStack infoBtn = new ItemStack(Material.ENCHANTING_TABLE);
+        ItemMeta infoMeta = infoBtn.getItemMeta();
+        if (infoMeta != null) {
+            infoMeta.setDisplayName(ChatColor.LIGHT_PURPLE + "마법부여 실행 (주문서 1장 소모)");
+            List<String> lore = new ArrayList<>();
+            lore.add(ChatColor.WHITE + "현재 인챈트 줄 수: " + ChatColor.YELLOW + lines + "줄 " + ChatColor.GRAY + "(최대 " + MAX_ENCHANT_LINES + "줄)");
+            if (lines < MAX_ENCHANT_LINES) {
+                lore.add(ChatColor.GREEN + "줄 확장 확률: " + (int) (LINE_EXPAND_CHANCE * 100) + "%");
+            } else {
+                lore.add(ChatColor.GOLD + "이미 최대 줄 수에 도달했습니다!");
+            }
+            lore.add(ChatColor.GRAY + "※ 줄 수는 절대 줄어들지 않습니다.");
+            lore.add("");
+            lore.add(ChatColor.AQUA + "클릭하여 인챈트를 재설정합니다.");
+            infoMeta.setLore(lore);
+            infoBtn.setItemMeta(infoMeta);
+        }
+        gui.setItem(22, infoBtn);
+
+        player.openInventory(gui);
+    }
+
+    private void openEnhanceGui(Player player, ItemStack handItem) {
+        Inventory gui = Bukkit.createInventory(null, 27, ENHANCE_GUI_TITLE);
+        fillBorder(gui, Material.GRAY_STAINED_GLASS_PANE);
+
+        int stars = getStars(handItem);
+        gui.setItem(13, handItem.clone());
+
+        ItemStack btn = new ItemStack(Material.ANVIL);
+        ItemMeta meta = btn.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName(ChatColor.GOLD + "스타포스 강화 실행 (주문서 1장 소모)");
+            List<String> lore = new ArrayList<>();
+            lore.add(ChatColor.YELLOW + "현재 성급: " + "★".repeat(stars) + "☆".repeat(MAX_STARS - stars) + " (" + stars + "/" + MAX_STARS + ")");
+            if (stars >= MAX_STARS) {
+                lore.add(ChatColor.GOLD + "이미 최대 성급입니다!");
+            } else {
+                double success = RATES[stars][0] * 100;
+                double destroy = RATES[stars][1] * 100;
+                double fail = Math.max(0, 100.0 - success - destroy);
+                lore.add(ChatColor.GREEN + String.format("성공 확률: %.1f%%", success));
+                lore.add(ChatColor.RED + String.format("실패(1성 하락) 확률: %.1f%%", fail));
+                lore.add(ChatColor.DARK_RED + String.format("파괴 확률: %.1f%%", destroy));
+                lore.add("");
+                lore.add(ChatColor.AQUA + "클릭하여 강화를 시도합니다.");
+            }
+            meta.setLore(lore);
+            btn.setItemMeta(meta);
+        }
+        gui.setItem(22, btn);
+
+        player.openInventory(gui);
+    }
+
+    private void fillBorder(Inventory gui, Material pane) {
+        ItemStack glass = new ItemStack(pane);
+        ItemMeta meta = glass.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName(" ");
+            glass.setItemMeta(meta);
+        }
+        for (int i = 0; i < gui.getSize(); i++) {
+            gui.setItem(i, glass);
+        }
+    }
+
+    @EventHandler
+    public void onInventoryClick(InventoryClickEvent event) {
+        String title = event.getView().getTitle();
+        if (!title.equals(ENCHANT_GUI_TITLE) && !title.equals(ENHANCE_GUI_TITLE)) return;
+
+        event.setCancelled(true);
+        if (!(event.getWhoClicked() instanceof Player player)) return;
+        if (event.getRawSlot() != 22) return;
+
+        ItemStack handItem = player.getInventory().getItemInMainHand();
+        if (!isTargetEquipment(handItem.getType())) {
+            player.closeInventory();
+            player.sendMessage(ChatColor.RED + "손에 장비를 들고 있어야 합니다.");
+            return;
+        }
+
+        if (title.equals(ENCHANT_GUI_TITLE)) {
             if (!consumeScroll(player, "enchant")) {
                 player.sendMessage(ChatColor.RED + "인벤토리에 [마법부여 주문서]가 필요합니다!");
                 return;
             }
             handleReroll(player, handItem);
+            openEnchantGui(player, handItem);
 
-        } else if (blockType == Material.ANVIL || blockType == Material.CHIPPED_ANVIL || blockType == Material.DAMAGED_ANVIL) {
-            if (!isTargetEquipment(handItem.getType())) return;
-            event.setCancelled(true);
-
+        } else if (title.equals(ENHANCE_GUI_TITLE)) {
             if (handItem.getEnchantments().isEmpty()) {
+                player.closeInventory();
                 player.sendMessage(ChatColor.RED + "먼저 마법부여대에서 인챈트를 해야 강화할 수 있습니다!");
                 return;
             }
@@ -138,13 +250,26 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
                 player.sendMessage(ChatColor.RED + "인벤토리에 [강화 주문서]가 필요합니다!");
                 return;
             }
-            handleEnhance(player, handItem);
+            boolean destroyed = handleEnhance(player, handItem);
+            if (destroyed) {
+                player.closeInventory();
+            } else {
+                openEnhanceGui(player, player.getInventory().getItemInMainHand());
+            }
         }
     }
 
     private void handleReroll(Player player, ItemStack item) {
         ItemMeta meta = item.getItemMeta();
         if (meta == null) return;
+
+        int currentLines = getEnchantLines(item);
+        if (currentLines < MAX_ENCHANT_LINES && ThreadLocalRandom.current().nextDouble() < LINE_EXPAND_CHANCE) {
+            currentLines++;
+            player.sendMessage(ChatColor.GOLD + "✦ 대박! 인챈트 줄이 영구적으로 " + currentLines + "줄로 늘어났습니다!");
+            player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.8f, 1.4f);
+        }
+        meta.getPersistentDataContainer().set(enchantLinesKey, PersistentDataType.INTEGER, currentLines);
 
         for (Enchantment ench : new ArrayList<>(meta.getEnchants().keySet())) {
             meta.removeEnchant(ench);
@@ -157,7 +282,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         }
 
         ThreadLocalRandom rng = ThreadLocalRandom.current();
-        int count = rng.nextInt(1, Math.min(3, pool.size()) + 1);
+        int count = Math.min(currentLines, pool.size());
         Collections.shuffle(pool, rng);
 
         for (int i = 0; i < count; i++) {
@@ -168,14 +293,14 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
 
         item.setItemMeta(meta);
         player.playSound(player.getLocation(), Sound.BLOCK_ENCHANTMENT_TABLE_USE, 1f, 1.2f);
-        player.sendMessage(ChatColor.LIGHT_PURPLE + "[마법부여] " + ChatColor.WHITE + "옵션이 재설정되었습니다!");
+        player.sendMessage(ChatColor.LIGHT_PURPLE + "[마법부여] " + ChatColor.WHITE + "옵션이 재설정되었습니다! (현재 " + currentLines + "줄)");
     }
 
-    private void handleEnhance(Player player, ItemStack item) {
+    private boolean handleEnhance(Player player, ItemStack item) {
         int currentStars = getStars(item);
         if (currentStars >= MAX_STARS) {
             player.sendMessage(ChatColor.GOLD + "이미 최대 성급(" + MAX_STARS + "★)입니다.");
-            return;
+            return false;
         }
 
         double[] rate = RATES[currentStars];
@@ -190,16 +315,19 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             if (nextStars >= 8) {
                 Bukkit.broadcastMessage(ChatColor.GOLD + "[알림] " + player.getName() + "님이 " + nextStars + "★ 강화에 성공했습니다!");
             }
+            return false;
         } else if (roll < rate[0] + rate[1]) {
             String itemName = item.getType().name();
             player.getInventory().setItemInMainHand(new ItemStack(Material.AIR));
             player.getWorld().playSound(player.getLocation(), Sound.ENTITY_WITHER_BREAK_BLOCK, 1f, 0.7f);
             Bukkit.broadcastMessage(ChatColor.DARK_RED + "[파괴] " + ChatColor.RED + player.getName() + "님의 " + currentStars + "★ " + itemName + " 장비가 파괴되었습니다!");
+            return true;
         } else {
             int nextStars = Math.max(0, currentStars - 1);
             setStarsAndStats(item, nextStars);
             player.getWorld().playSound(player.getLocation(), Sound.BLOCK_ANVIL_LAND, 1f, 0.8f);
             player.sendMessage(ChatColor.RED + "[스타포스] 강화 실패! (" + currentStars + "★ → " + nextStars + "★)");
+            return false;
         }
     }
 
@@ -250,6 +378,14 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
     private int getStars(ItemStack item) {
         if (item == null || !item.hasItemMeta()) return 0;
         return item.getItemMeta().getPersistentDataContainer().getOrDefault(starKey, PersistentDataType.INTEGER, 0);
+    }
+
+    private int getEnchantLines(ItemStack item) {
+        if (item == null || !item.hasItemMeta()) return 1;
+        ItemMeta meta = item.getItemMeta();
+        int savedLines = meta.getPersistentDataContainer().getOrDefault(enchantLinesKey, PersistentDataType.INTEGER, 1);
+        int currentEnchants = meta.getEnchants().size();
+        return Math.min(MAX_ENCHANT_LINES, Math.max(1, Math.max(savedLines, currentEnchants)));
     }
 
     private Attribute attr(String key) {
