@@ -22,6 +22,7 @@ import org.bukkit.entity.Arrow;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Trident;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -50,6 +51,7 @@ import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
+import org.bukkit.util.RayTraceResult;
 import org.bukkit.util.Vector;
 
 import java.util.*;
@@ -65,14 +67,16 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
 
     // 창 10강 특수 효과 상수
     private static final double SPEAR_SHOCK_RADIUS = 3.5;
-    private static final double SPEAR_SHOCK_DAMAGE = 6.0;
+    private static final double SPEAR_SHOCK_DAMAGE = 10.0;
+    private static final double SPEAR_SUCCESS_MULTIPLIER = 0.65;
+    private static final long SPEAR_RIGHT_CLICK_COOLDOWN_MS = 1200L;
 
     // 활 & 폭발 밸런스 상수
-    private static final double BOW_DAMAGE_PER_STAR = 4.0;
+    private static final double BOW_DAMAGE_PER_STAR = 3.0;
     private static final double BOW_MIN_BASE_DAMAGE = 6.0;
-    private static final float BOW_EXPLOSION_POWER = 4.5f;
+    private static final float BOW_EXPLOSION_POWER = 3.8f;
     private static final double BOW_EXPLOSION_RADIUS = 5.5;
-    private static final double BOW_EXPLOSION_EXTRA_DAMAGE = 12.0;
+    private static final double BOW_EXPLOSION_EXTRA_DAMAGE = 9.0;
 
     // 창 무한 점프 도배 방지 쿨타임(ms)
     private static final long SPEAR_INFINITE_JUMP_COOLDOWN_MS = 180L;
@@ -102,6 +106,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
     private final Set<UUID> mining3x3 = new HashSet<>();
     private final Set<UUID> helmetEffectsApplied = new HashSet<>();
     private final Map<UUID, Long> lastSpearJumpTimeMs = new HashMap<>();
+    private final Map<UUID, Long> lastSpearLightningTimeMs = new HashMap<>();
     private final Set<UUID> spearShockGuard = new HashSet<>();
 
     private static final double[][] RATES = {
@@ -127,7 +132,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         Objects.requireNonNull(getCommand("sf")).setExecutor(this);
         Bukkit.getPluginManager().registerEvents(this, this);
 
-        // 2초(40틱)마다: 투구 10강(디버프 제거 + 수중 호흡 + 야간 투시 + 포화) / 갑옷(체력 자동 회복) / 비행 상태 정리
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             for (Player player : Bukkit.getOnlinePlayers()) {
                 if (player.isDead()) continue;
@@ -174,7 +178,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         }, 40L, 40L);
     }
 
-    // 10강 불사의 토템: 부활 시 토템 소모되지 않음
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onTotemResurrect(EntityResurrectEvent event) {
         if (!(event.getEntity() instanceof Player player)) return;
@@ -195,13 +198,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         Bukkit.getScheduler().runTask(this, () -> {
             if (!player.isOnline()) return;
             if (targetSlot == EquipmentSlot.OFF_HAND) {
-                ItemStack current = inv.getItemInOffHand();
-                if (current.getType().isAir()) {
+                if (inv.getItemInOffHand().getType().isAir()) {
                     inv.setItemInOffHand(snapshot);
                 }
             } else {
-                ItemStack current = inv.getItemInMainHand();
-                if (current.getType().isAir()) {
+                if (inv.getItemInMainHand().getType().isAir()) {
                     inv.setItemInMainHand(snapshot);
                 }
             }
@@ -209,7 +210,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         });
     }
 
-    // 10강 방패: 레벨업 시 모든 아이템 내구도 100% 수리
     @EventHandler
     public void onPlayerLevelUp(PlayerLevelChangeEvent event) {
         if (event.getNewLevel() <= event.getOldLevel()) return;
@@ -225,21 +225,13 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
 
         boolean repairedAny = false;
         for (ItemStack item : inv.getContents()) {
-            if (repairItem(item)) {
-                repairedAny = true;
-            }
+            if (repairItem(item)) repairedAny = true;
         }
         for (ItemStack armor : inv.getArmorContents()) {
-            if (repairItem(armor)) {
-                repairedAny = true;
-            }
+            if (repairItem(armor)) repairedAny = true;
         }
-        if (repairItem(mainHand)) {
-            repairedAny = true;
-        }
-        if (repairItem(offHand)) {
-            repairedAny = true;
-        }
+        if (repairItem(mainHand)) repairedAny = true;
+        if (repairItem(offHand)) repairedAny = true;
 
         if (repairedAny) {
             player.getWorld().playSound(player.getLocation(), Sound.BLOCK_ANVIL_USE, 0.8f, 1.4f);
@@ -253,7 +245,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         ItemMeta meta = item.getItemMeta();
         if (!(meta instanceof Damageable damageable)) return false;
         if (damageable.getDamage() <= 0) return false;
-
         damageable.setDamage(0);
         item.setItemMeta(meta);
         return true;
@@ -360,9 +351,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
 
         if (stars >= MAX_STARS) {
             originalArrow.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
-        }
 
-        if (stars >= MAX_STARS) {
             Vector forward = baseDir.clone();
             Vector worldUp = Math.abs(forward.getY()) > 0.99 ? new Vector(0, 0, 1) : new Vector(0, 1, 0);
             Vector right = forward.clone().crossProduct(worldUp).normalize();
@@ -394,7 +383,13 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
     }
 
     @EventHandler
-    public void onExplosiveArrowHit(ProjectileHitEvent event) {
+    public void onProjectileHit(ProjectileHitEvent event) {
+        if (event.getEntity() instanceof Trident trident) {
+            Player shooter = (trident.getShooter() instanceof Player p) ? p : null;
+            triggerSpearLightning(shooter, trident.getLocation());
+            return;
+        }
+
         if (!(event.getEntity() instanceof Arrow arrow)) return;
         Byte flag = arrow.getPersistentDataContainer().get(explosiveArrowKey, PersistentDataType.BYTE);
         if (flag == null || flag != (byte) 1) return;
@@ -454,27 +449,37 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             return;
         }
 
-        if (isSpear(type) && !spearShockGuard.contains(player.getUniqueId())) {
-            spearShockGuard.add(player.getUniqueId());
-            try {
-                Location center = event.getEntity().getLocation();
-                center.getWorld().strikeLightningEffect(center);
-                center.getWorld().spawnParticle(Particle.ELECTRIC_SPARK, center.add(0, 1, 0), 24, 1.2, 0.6, 1.2, 0.15);
-                center.getWorld().playSound(center, Sound.ENTITY_LIGHTNING_BOLT_IMPACT, 0.7f, 1.4f);
+        if (isSpear(type)) {
+            triggerSpearLightning(player, event.getEntity().getLocation());
+        }
+    }
 
-                for (Entity entity : center.getWorld().getNearbyEntities(center, SPEAR_SHOCK_RADIUS, SPEAR_SHOCK_RADIUS, SPEAR_SHOCK_RADIUS)) {
-                    if (!(entity instanceof LivingEntity target)) continue;
-                    if (target.getUniqueId().equals(player.getUniqueId())) continue;
+    private void triggerSpearLightning(Player attacker, Location rawCenter) {
+        if (attacker != null && spearShockGuard.contains(attacker.getUniqueId())) return;
+        if (attacker != null) spearShockGuard.add(attacker.getUniqueId());
 
-                    target.damage(SPEAR_SHOCK_DAMAGE, player);
-                    Vector push = target.getLocation().toVector().subtract(player.getLocation().toVector()).setY(0.35);
+        try {
+            Location center = rawCenter.clone();
+            center.getWorld().strikeLightningEffect(center);
+            center.getWorld().spawnParticle(Particle.ELECTRIC_SPARK, center.clone().add(0, 1, 0), 24, 1.2, 0.6, 1.2, 0.15);
+            center.getWorld().playSound(center, Sound.ENTITY_LIGHTNING_BOLT_IMPACT, 0.7f, 1.4f);
+
+            for (Entity entity : center.getWorld().getNearbyEntities(center, SPEAR_SHOCK_RADIUS, SPEAR_SHOCK_RADIUS, SPEAR_SHOCK_RADIUS)) {
+                if (!(entity instanceof LivingEntity target)) continue;
+                if (attacker != null && target.getUniqueId().equals(attacker.getUniqueId())) continue;
+
+                if (attacker != null) {
+                    target.damage(SPEAR_SHOCK_DAMAGE, attacker);
+                    Vector push = target.getLocation().toVector().subtract(attacker.getLocation().toVector()).setY(0.35);
                     if (push.lengthSquared() > 0.001) {
                         target.setVelocity(push.normalize().multiply(0.95));
                     }
+                } else {
+                    target.damage(SPEAR_SHOCK_DAMAGE);
                 }
-            } finally {
-                spearShockGuard.remove(player.getUniqueId());
             }
+        } finally {
+            if (attacker != null) spearShockGuard.remove(attacker.getUniqueId());
         }
     }
 
@@ -490,9 +495,10 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
                 && getStars(leggings) >= MAX_STARS;
     }
 
-    private boolean hasMaxStarSpearInHand(Player player) {
+    private boolean hasMaxStarSpearJumpInHand(Player player) {
         ItemStack hand = player.getInventory().getItemInMainHand();
-        return isSpear(hand.getType()) && getStars(hand) >= MAX_STARS;
+        Material type = hand.getType();
+        return type != Material.TRIDENT && isSpear(type) && getStars(hand) >= MAX_STARS;
     }
 
     private void syncJumpFlightPermission(Player player) {
@@ -500,24 +506,18 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             return;
         }
 
-        boolean hasSpear = hasMaxStarSpearInHand(player);
+        boolean hasSpearJump = hasMaxStarSpearJumpInHand(player);
         boolean hasLeggings = hasMaxStarLeggings(player);
 
-        if (hasSpear) {
-            if (!player.getAllowFlight()) {
-                player.setAllowFlight(true);
-            }
+        if (hasSpearJump) {
+            if (!player.getAllowFlight()) player.setAllowFlight(true);
             return;
         }
 
         if (hasLeggings) {
-            if (player.isOnGround()) {
-                leggingsDoubleJumpReady.add(player.getUniqueId());
-            }
+            if (player.isOnGround()) leggingsDoubleJumpReady.add(player.getUniqueId());
             boolean shouldAllow = leggingsDoubleJumpReady.contains(player.getUniqueId());
-            if (player.getAllowFlight() != shouldAllow) {
-                player.setAllowFlight(shouldAllow);
-            }
+            if (player.getAllowFlight() != shouldAllow) player.setAllowFlight(shouldAllow);
             return;
         }
 
@@ -545,7 +545,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             return;
         }
 
-        if (hasMaxStarSpearInHand(player)) {
+        if (hasMaxStarSpearJumpInHand(player)) {
             event.setCancelled(true);
             player.setFlying(false);
 
@@ -624,19 +624,14 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
                 for (int dy = -1; dy <= 1; dy++) {
                     if (dx == 0 && dy == 0) continue;
 
-                    Block target;
-                    if (face == BlockFace.UP || face == BlockFace.DOWN) {
-                        target = center.getRelative(dx, 0, dy);
-                    } else if (face == BlockFace.NORTH || face == BlockFace.SOUTH) {
-                        target = center.getRelative(dx, dy, 0);
-                    } else {
-                        target = center.getRelative(0, dy, dx);
-                    }
+                    Block target = (face == BlockFace.UP || face == BlockFace.DOWN)
+                            ? center.getRelative(dx, 0, dy)
+                            : (face == BlockFace.NORTH || face == BlockFace.SOUTH)
+                                    ? center.getRelative(dx, dy, 0)
+                                    : center.getRelative(0, dy, dx);
 
                     Material mat = target.getType();
-                    if (mat.isAir() || mat == Material.BEDROCK || mat == Material.BARRIER || mat == Material.OBSIDIAN) {
-                        continue;
-                    }
+                    if (mat.isAir() || mat == Material.BEDROCK || mat == Material.BARRIER || mat == Material.OBSIDIAN) continue;
                     if (mat.getHardness() < 0) continue;
 
                     target.breakNaturally(tool);
@@ -654,34 +649,67 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         mining3x3.remove(id);
         helmetEffectsApplied.remove(id);
         lastSpearJumpTimeMs.remove(id);
+        lastSpearLightningTimeMs.remove(id);
         spearShockGuard.remove(id);
     }
 
     @EventHandler
     public void onBlockInteract(PlayerInteractEvent event) {
-        if (event.getAction() != Action.RIGHT_CLICK_BLOCK) return;
+        Action action = event.getAction();
+        if (action != Action.RIGHT_CLICK_BLOCK && action != Action.RIGHT_CLICK_AIR) return;
         if (event.getHand() != EquipmentSlot.HAND) return;
 
-        Block block = event.getClickedBlock();
-        if (block == null) return;
-
-        Material blockType = block.getType();
         Player player = event.getPlayer();
         ItemStack handItem = player.getInventory().getItemInMainHand();
+        Block block = event.getClickedBlock();
 
-        if (!isTargetEquipment(handItem.getType())) return;
-
-        if (blockType == Material.ENCHANTING_TABLE) {
-            event.setCancelled(true);
-            openEnchantGui(player, handItem);
-        } else if (blockType == Material.ANVIL || blockType == Material.CHIPPED_ANVIL || blockType == Material.DAMAGED_ANVIL) {
-            event.setCancelled(true);
-            if (handItem.getEnchantments().isEmpty()) {
-                player.sendMessage(ChatColor.RED + "먼저 마법부여대에서 인챈트를 해야 강화할 수 있습니다!");
+        if (block != null && isTargetEquipment(handItem.getType())) {
+            Material blockType = block.getType();
+            if (blockType == Material.ENCHANTING_TABLE) {
+                event.setCancelled(true);
+                openEnchantGui(player, handItem);
                 return;
             }
-            openEnhanceGui(player, handItem);
+            if (blockType == Material.ANVIL || blockType == Material.CHIPPED_ANVIL || blockType == Material.DAMAGED_ANVIL) {
+                event.setCancelled(true);
+                if (handItem.getEnchantments().isEmpty()) {
+                    player.sendMessage(ChatColor.RED + "먼저 마법부여대에서 인챈트를 해야 강화할 수 있습니다!");
+                    return;
+                }
+                openEnhanceGui(player, handItem);
+                return;
+            }
         }
+
+        if (isSpear(handItem.getType())) {
+            long now = System.currentTimeMillis();
+            long last = lastSpearLightningTimeMs.getOrDefault(player.getUniqueId(), 0L);
+            if (now - last < SPEAR_RIGHT_CLICK_COOLDOWN_MS) return;
+            lastSpearLightningTimeMs.put(player.getUniqueId(), now);
+
+            RayTraceResult hit = player.getWorld().rayTraceBlocks(
+                    player.getEyeLocation(),
+                    player.getEyeLocation().getDirection(),
+                    64.0
+            );
+            Location targetLoc = (hit != null)
+                    ? hit.getHitPosition().toLocation(player.getWorld())
+                    : player.getEyeLocation().add(player.getEyeLocation().getDirection().multiply(24.0));
+
+            triggerSpearLightning(player, targetLoc);
+        }
+    }
+
+    private double[] getRateForItem(Material type, int stars) {
+        double[] base = RATES[stars];
+        if (!isSpear(type)) return base;
+
+        double success = Math.max(0.05, base[0] * SPEAR_SUCCESS_MULTIPLIER);
+        double destroy = Math.min(0.95, base[1]);
+        if (success + destroy > 0.99) {
+            success = Math.max(0.05, 0.99 - destroy);
+        }
+        return new double[]{success, destroy};
     }
 
     private void openEnchantGui(Player player, ItemStack handItem) {
@@ -729,9 +757,13 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             if (stars >= MAX_STARS) {
                 lore.add(ChatColor.GOLD + "이미 최대 성급입니다!");
             } else {
-                double success = RATES[stars][0] * 100;
-                double destroy = RATES[stars][1] * 100;
+                double[] rate = getRateForItem(handItem.getType(), stars);
+                double success = rate[0] * 100;
+                double destroy = rate[1] * 100;
                 double fail = Math.max(0, 100.0 - success - destroy);
+                if (isSpear(handItem.getType())) {
+                    lore.add(ChatColor.LIGHT_PURPLE + "※ 창 계열 강화 확률 패널티 적용");
+                }
                 lore.add(ChatColor.GREEN + String.format("성공 확률: %.1f%%", success));
                 lore.add(ChatColor.RED + String.format("실패(1성 하락) 확률: %.1f%%", fail));
                 lore.add(ChatColor.DARK_RED + String.format("파괴 확률: %.1f%%", destroy));
@@ -786,7 +818,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             }
             handleReroll(player, handItem);
             openEnchantGui(player, handItem);
-
         } else if (title.equals(ENHANCE_GUI_TITLE)) {
             if (handItem.getEnchantments().isEmpty()) {
                 player.closeInventory();
@@ -851,7 +882,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             return false;
         }
 
-        double[] rate = RATES[currentStars];
+        double[] rate = getRateForItem(item.getType(), currentStars);
         double roll = ThreadLocalRandom.current().nextDouble();
 
         if (roll < rate[0]) {
@@ -859,7 +890,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             setStarsAndStats(item, nextStars);
             player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1.3f);
             player.sendMessage(ChatColor.GREEN + "[스타포스] 강화 성공! (" + currentStars + "★ → " + nextStars + "★)");
-
             if (nextStars >= 8) {
                 Bukkit.broadcastMessage(ChatColor.GOLD + "[알림] " + player.getName() + "님이 " + nextStars + "★ 강화에 성공했습니다!");
             }
@@ -991,12 +1021,14 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         } else if (isSpear(type)) {
             addBonus(meta, "attack_damage", stars * 3.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "attack_speed", stars * 0.20, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
-            if (stars >= MAX_STARS) {
-                lore.add(1, ChatColor.AQUA + "특수 효과: 연쇄 충격파 + 공중 무한 점프!");
+            if (type == Material.TRIDENT) {
+                lore.add(1, ChatColor.AQUA + "특수 효과: 투척·우클릭 번개 낙뢰!");
+            } else if (stars >= MAX_STARS) {
+                lore.add(1, ChatColor.AQUA + "특수 효과: 연쇄 충격파 + 우클릭 번개 + 공중 무한 점프!");
             }
         } else if (type == Material.BOW) {
             if (stars >= MAX_STARS) {
-                lore.add(1, ChatColor.AQUA + "특수 효과: 화살 피해 +" + String.format("%.1f", stars * BOW_DAMAGE_PER_STAR) + " / 속도 +" + (stars * 4) + "% / 3x3(9발) 초대형 폭발!");
+                lore.add(1, ChatColor.AQUA + "특수 효과: 화살 피해 +" + String.format("%.1f", stars * BOW_DAMAGE_PER_STAR) + " / 속도 +" + (stars * 4) + "% / 3x3(9발) 폭발!");
             } else if (stars > 0) {
                 lore.add(1, ChatColor.AQUA + "특수 효과: 화살 피해 +" + String.format("%.1f", stars * BOW_DAMAGE_PER_STAR) + " / 속도 +" + (stars * 4) + "%");
             }
