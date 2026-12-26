@@ -58,12 +58,19 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
     private static final boolean INCLUDE_CURSED_ENCHANTS = false;
     private static final double SWORD_LIFESTEAL_RATIO = 0.20;
 
+    // 창 10강 특수 효과 상수
+    private static final double SPEAR_SHOCK_RADIUS = 3.5;
+    private static final double SPEAR_SHOCK_DAMAGE = 6.0;
+
     // 활 & 폭발 밸런스 상수
     private static final double BOW_DAMAGE_PER_STAR = 4.0;
     private static final double BOW_MIN_BASE_DAMAGE = 6.0;
     private static final float BOW_EXPLOSION_POWER = 4.5f;
     private static final double BOW_EXPLOSION_RADIUS = 5.5;
     private static final double BOW_EXPLOSION_EXTRA_DAMAGE = 12.0;
+
+    // 무한 점프 도배 방지 쿨타임(ms)
+    private static final long INFINITE_JUMP_COOLDOWN_MS = 180L;
 
     private static final String ENCHANT_GUI_TITLE = ChatColor.DARK_PURPLE + "마법부여대 - 옵션 재설정";
     private static final String ENHANCE_GUI_TITLE = ChatColor.DARK_GRAY + "모루 - 스타포스 강화";
@@ -73,9 +80,10 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
     private NamespacedKey scrollTypeKey;
     private NamespacedKey explosiveArrowKey;
 
-    private final Set<UUID> doubleJumpReady = new HashSet<>();
     private final Set<UUID> mining3x3 = new HashSet<>();
     private final Set<UUID> helmetVisionApplied = new HashSet<>();
+    private final Map<UUID, Long> lastJumpTimeMs = new HashMap<>();
+    private final Set<UUID> spearShockGuard = new HashSet<>();
 
     private static final double[][] RATES = {
             {0.95, 0.00},
@@ -241,7 +249,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             originalArrow.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
         }
 
-        // 10강: 3x3 격자(총 9발) 동시 발사
         if (stars >= MAX_STARS) {
             Vector forward = baseDir.clone();
             Vector worldUp = Math.abs(forward.getY()) > 0.99 ? new Vector(0, 0, 1) : new Vector(0, 1, 0);
@@ -282,17 +289,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         Player shooter = (arrow.getShooter() instanceof Player p) ? p : null;
         Location hitLoc = arrow.getLocation();
 
-        // 큰 폭발 연출 (지형 파괴 없음)
-        arrow.getWorld().createExplosion(
-                hitLoc,
-                BOW_EXPLOSION_POWER,
-                false,
-                false,
-                shooter
-        );
+        arrow.getWorld().createExplosion(hitLoc, BOW_EXPLOSION_POWER, false, false, shooter);
         arrow.getWorld().spawnParticle(Particle.EXPLOSION_EMITTER, hitLoc, 2, 0.5, 0.5, 0.5, 0.05);
 
-        // 폭발 반경 내 대상에게 확실한 추가 폭발 데미지 부여
         for (Entity entity : arrow.getWorld().getNearbyEntities(hitLoc, BOW_EXPLOSION_RADIUS, BOW_EXPLOSION_RADIUS, BOW_EXPLOSION_RADIUS)) {
             if (!(entity instanceof LivingEntity target)) continue;
             if (shooter != null && target.getUniqueId().equals(shooter.getUniqueId())) continue;
@@ -315,27 +314,62 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
     }
 
     @EventHandler
-    public void onSwordLifesteal(EntityDamageByEntityEvent event) {
+    public void onWeaponSpecialHit(EntityDamageByEntityEvent event) {
         if (event.isCancelled()) return;
         if (!(event.getDamager() instanceof Player player)) return;
 
         ItemStack weapon = player.getInventory().getItemInMainHand();
-        if (!weapon.getType().name().endsWith("_SWORD")) return;
-        if (getStars(weapon) < MAX_STARS) return;
+        Material type = weapon.getType();
+        String name = type.name();
+        int stars = getStars(weapon);
+        if (stars < MAX_STARS) return;
 
-        double finalDamage = event.getFinalDamage();
-        if (finalDamage <= 0) return;
+        // 10강 검: 20% 흡혈
+        if (name.endsWith("_SWORD")) {
+            double finalDamage = event.getFinalDamage();
+            if (finalDamage <= 0) return;
 
-        Attribute maxHpAttr = attr("max_health");
-        double maxHp = (maxHpAttr != null && player.getAttribute(maxHpAttr) != null)
-                ? Objects.requireNonNull(player.getAttribute(maxHpAttr)).getValue()
-                : 20.0;
+            Attribute maxHpAttr = attr("max_health");
+            double maxHp = (maxHpAttr != null && player.getAttribute(maxHpAttr) != null)
+                    ? Objects.requireNonNull(player.getAttribute(maxHpAttr)).getValue()
+                    : 20.0;
 
-        if (player.getHealth() < maxHp) {
-            double heal = finalDamage * SWORD_LIFESTEAL_RATIO;
-            player.setHealth(Math.min(maxHp, player.getHealth() + heal));
-            player.getWorld().spawnParticle(Particle.HEART, player.getLocation().add(0, 1.5, 0), 2, 0.3, 0.2, 0.3, 0.01);
+            if (player.getHealth() < maxHp) {
+                double heal = finalDamage * SWORD_LIFESTEAL_RATIO;
+                player.setHealth(Math.min(maxHp, player.getHealth() + heal));
+                player.getWorld().spawnParticle(Particle.HEART, player.getLocation().add(0, 1.5, 0), 2, 0.3, 0.2, 0.3, 0.01);
+            }
+            return;
         }
+
+        // 10강 창/삼지창: 연쇄 충격파 + 넉백 + 번개 연출
+        if (isSpear(type) && !spearShockGuard.contains(player.getUniqueId())) {
+            spearShockGuard.add(player.getUniqueId());
+            try {
+                Location center = event.getEntity().getLocation();
+                center.getWorld().strikeLightningEffect(center);
+                center.getWorld().spawnParticle(Particle.ELECTRIC_SPARK, center.add(0, 1, 0), 24, 1.2, 0.6, 1.2, 0.15);
+                center.getWorld().playSound(center, Sound.ENTITY_LIGHTNING_BOLT_IMPACT, 0.7f, 1.4f);
+
+                for (Entity entity : center.getWorld().getNearbyEntities(center, SPEAR_SHOCK_RADIUS, SPEAR_SHOCK_RADIUS, SPEAR_SHOCK_RADIUS)) {
+                    if (!(entity instanceof LivingEntity target)) continue;
+                    if (target.getUniqueId().equals(player.getUniqueId())) continue;
+
+                    target.damage(SPEAR_SHOCK_DAMAGE, player);
+                    Vector push = target.getLocation().toVector().subtract(player.getLocation().toVector()).setY(0.35);
+                    if (push.lengthSquared() > 0.001) {
+                        target.setVelocity(push.normalize().multiply(0.95));
+                    }
+                }
+            } finally {
+                spearShockGuard.remove(player.getUniqueId());
+            }
+        }
+    }
+
+    private boolean isSpear(Material type) {
+        String name = type.name();
+        return type == Material.TRIDENT || name.endsWith("_SPEAR") || name.equals("SPEAR");
     }
 
     @EventHandler
@@ -425,18 +459,13 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             return;
         }
 
-        if (!hasMaxStarLeggings(player)) {
-            if (doubleJumpReady.remove(player.getUniqueId())) {
-                player.setAllowFlight(false);
-            }
-            return;
-        }
-
-        if (player.isOnGround()) {
-            doubleJumpReady.add(player.getUniqueId());
+        if (hasMaxStarLeggings(player)) {
             if (!player.getAllowFlight()) {
                 player.setAllowFlight(true);
             }
+        } else if (player.getAllowFlight()) {
+            player.setAllowFlight(false);
+            player.setFlying(false);
         }
     }
 
@@ -449,25 +478,27 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
 
         if (!hasMaxStarLeggings(player)) return;
 
-        if (doubleJumpReady.contains(player.getUniqueId())) {
-            event.setCancelled(true);
-            doubleJumpReady.remove(player.getUniqueId());
-            player.setAllowFlight(false);
-            player.setFlying(false);
+        event.setCancelled(true);
+        player.setFlying(false);
 
-            Vector jump = player.getLocation().getDirection().multiply(0.45).setY(0.75);
-            player.setVelocity(jump);
-            player.getWorld().playSound(player.getLocation(), Sound.ENTITY_WIND_CHARGE_WIND_BURST, 0.9f, 1.3f);
-            player.getWorld().spawnParticle(Particle.CLOUD, player.getLocation(), 12, 0.3, 0.1, 0.3, 0.05);
-        }
+        long now = System.currentTimeMillis();
+        long last = lastJumpTimeMs.getOrDefault(player.getUniqueId(), 0L);
+        if (now - last < INFINITE_JUMP_COOLDOWN_MS) return;
+        lastJumpTimeMs.put(player.getUniqueId(), now);
+
+        Vector jump = player.getLocation().getDirection().multiply(0.45).setY(0.75);
+        player.setVelocity(jump);
+        player.getWorld().playSound(player.getLocation(), Sound.ENTITY_WIND_CHARGE_WIND_BURST, 0.9f, 1.3f);
+        player.getWorld().spawnParticle(Particle.CLOUD, player.getLocation(), 12, 0.3, 0.1, 0.3, 0.05);
     }
 
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
         UUID id = event.getPlayer().getUniqueId();
-        doubleJumpReady.remove(id);
         mining3x3.remove(id);
         helmetVisionApplied.remove(id);
+        lastJumpTimeMs.remove(id);
+        spearShockGuard.remove(id);
     }
 
     @EventHandler
@@ -724,9 +755,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
                 || name.endsWith("_LEGGINGS")
                 || name.endsWith("_BOOTS")
                 || name.equals("MACE")
-                || name.equals("TRIDENT")
-                || name.endsWith("_SPEAR")
-                || name.equals("SPEAR")
+                || isSpear(type)
                 || type == Material.BOW
                 || type == Material.CROSSBOW
                 || type == Material.SHIELD
@@ -781,7 +810,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         lore.removeIf(line -> line.startsWith(ChatColor.GOLD + "스타포스:") || line.startsWith(ChatColor.AQUA + "특수 효과:"));
         lore.add(0, ChatColor.GOLD + "스타포스: " + "★".repeat(stars) + "☆".repeat(MAX_STARS - stars));
 
-        String name = item.getType().name();
+        Material type = item.getType();
+        String name = type.name();
 
         if (name.endsWith("_SWORD")) {
             addBonus(meta, "attack_speed", stars * 0.20, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
@@ -795,10 +825,13 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         } else if (name.equals("MACE")) {
             addBonus(meta, "attack_damage", stars * 4.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "attack_speed", stars * 0.12, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
-        } else if (name.equals("TRIDENT") || name.endsWith("_SPEAR") || name.equals("SPEAR")) {
+        } else if (isSpear(type)) {
             addBonus(meta, "attack_damage", stars * 3.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "attack_speed", stars * 0.20, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
-        } else if (item.getType() == Material.BOW) {
+            if (stars >= MAX_STARS) {
+                lore.add(1, ChatColor.AQUA + "특수 효과: 공격 시 연쇄 충격파 + 넉백!");
+            }
+        } else if (type == Material.BOW) {
             if (stars >= MAX_STARS) {
                 lore.add(1, ChatColor.AQUA + "특수 효과: 화살 피해 +" + String.format("%.1f", stars * BOW_DAMAGE_PER_STAR) + " / 속도 +" + (stars * 4) + "% / 3x3(9발) 초대형 폭발!");
             } else if (stars > 0) {
@@ -828,7 +861,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             addBonus(meta, "knockback_resistance", Math.min(0.9, stars * 0.12), AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.LEGS, stars);
             addBonus(meta, "jump_strength", stars * 0.05, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.LEGS, stars);
             if (stars >= MAX_STARS) {
-                lore.add(1, ChatColor.AQUA + "특수 효과: 공중에서 더블 점프 가능!");
+                lore.add(1, ChatColor.AQUA + "특수 효과: 공중 무한 점프 가능!");
             }
         } else if (name.endsWith("_BOOTS")) {
             addBonus(meta, "armor", stars * 1.8, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.FEET, stars);
