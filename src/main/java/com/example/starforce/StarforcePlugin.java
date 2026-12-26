@@ -87,7 +87,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
 
     private final Set<UUID> leggingsDoubleJumpReady = new HashSet<>();
     private final Set<UUID> mining3x3 = new HashSet<>();
-    private final Set<UUID> helmetVisionApplied = new HashSet<>();
+    private final Set<UUID> helmetEffectsApplied = new HashSet<>();
     private final Map<UUID, Long> lastSpearJumpTimeMs = new HashMap<>();
     private final Set<UUID> spearShockGuard = new HashSet<>();
 
@@ -114,7 +114,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         Objects.requireNonNull(getCommand("sf")).setExecutor(this);
         Bukkit.getPluginManager().registerEvents(this, this);
 
-        // 2초(40틱)마다: 투구 10강(독 제거 + 야간 투시 + 포화) / 갑옷(체력 자동 회복) / 비행 상태 정리
+        // 2초(40틱)마다: 투구 10강(독 제거 + 수중 호흡 + 야간 투시 + 포화) / 갑옷(체력 자동 회복) / 비행 상태 정리
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             for (Player player : Bukkit.getOnlinePlayers()) {
                 if (player.isDead()) continue;
@@ -127,10 +127,13 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
                     if (player.hasPotionEffect(PotionEffectType.POISON)) {
                         player.removePotionEffect(PotionEffectType.POISON);
                     }
+                    player.setRemainingAir(player.getMaximumAir());
+                    player.addPotionEffect(new PotionEffect(PotionEffectType.WATER_BREATHING, 260, 0, false, false, false));
                     player.addPotionEffect(new PotionEffect(PotionEffectType.NIGHT_VISION, 260, 0, false, false, false));
                     player.addPotionEffect(new PotionEffect(PotionEffectType.SATURATION, 100, 0, false, false, false));
-                    helmetVisionApplied.add(player.getUniqueId());
-                } else if (helmetVisionApplied.remove(player.getUniqueId())) {
+                    helmetEffectsApplied.add(player.getUniqueId());
+                } else if (helmetEffectsApplied.remove(player.getUniqueId())) {
+                    player.removePotionEffect(PotionEffectType.WATER_BREATHING);
                     player.removePotionEffect(PotionEffectType.NIGHT_VISION);
                     player.removePotionEffect(PotionEffectType.SATURATION);
                 }
@@ -629,7 +632,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         UUID id = event.getPlayer().getUniqueId();
         leggingsDoubleJumpReady.remove(id);
         mining3x3.remove(id);
-        helmetVisionApplied.remove(id);
+        helmetEffectsApplied.remove(id);
         lastSpearJumpTimeMs.remove(id);
         spearShockGuard.remove(id);
     }
@@ -995,7 +998,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             addBonus(meta, "armor", stars * 2.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.HEAD, stars);
             addBonus(meta, "armor_toughness", stars * 1.2, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.HEAD, stars);
             if (stars >= MAX_STARS) {
-                lore.add(1, ChatColor.AQUA + "특수 효과: 화염·독·폭발 면역 + 야간 투시 + 포화!");
+                lore.add(1, ChatColor.AQUA + "특수 효과: 화염·독·폭발 면역 + 수중 호흡 + 야간 투시 + 포화!");
             }
         } else if (name.endsWith("_CHESTPLATE")) {
             addBonus(meta, "armor", stars * 2.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.CHEST, stars);
