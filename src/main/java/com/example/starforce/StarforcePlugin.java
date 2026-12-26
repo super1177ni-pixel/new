@@ -77,6 +77,19 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
     // 창 무한 점프 도배 방지 쿨타임(ms)
     private static final long SPEAR_INFINITE_JUMP_COOLDOWN_MS = 180L;
 
+    // 투구 10강에서 제거할 나쁜 상태이상 목록 (발광, 불길한 예감, 시련의 징조 제외)
+    private static final List<PotionEffectType> HELMET_BAD_EFFECTS = List.of(
+            PotionEffectType.POISON,
+            PotionEffectType.WITHER,
+            PotionEffectType.BLINDNESS,
+            PotionEffectType.DARKNESS,
+            PotionEffectType.NAUSEA,
+            PotionEffectType.SLOWNESS,
+            PotionEffectType.MINING_FATIGUE,
+            PotionEffectType.WEAKNESS,
+            PotionEffectType.HUNGER
+    );
+
     private static final String ENCHANT_GUI_TITLE = ChatColor.DARK_PURPLE + "마법부여대 - 옵션 재설정";
     private static final String ENHANCE_GUI_TITLE = ChatColor.DARK_GRAY + "모루 - 스타포스 강화";
 
@@ -114,7 +127,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         Objects.requireNonNull(getCommand("sf")).setExecutor(this);
         Bukkit.getPluginManager().registerEvents(this, this);
 
-        // 2초(40틱)마다: 투구 10강(독 제거 + 수중 호흡 + 야간 투시 + 포화) / 갑옷(체력 자동 회복) / 비행 상태 정리
+        // 2초(40틱)마다: 투구 10강(디버프 제거 + 수중 호흡 + 야간 투시 + 포화) / 갑옷(체력 자동 회복) / 비행 상태 정리
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             for (Player player : Bukkit.getOnlinePlayers()) {
                 if (player.isDead()) continue;
@@ -124,8 +137,10 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
                         ? getStars(helmet) : 0;
 
                 if (helmetStars >= MAX_STARS) {
-                    if (player.hasPotionEffect(PotionEffectType.POISON)) {
-                        player.removePotionEffect(PotionEffectType.POISON);
+                    for (PotionEffectType badEffect : HELMET_BAD_EFFECTS) {
+                        if (badEffect != null && player.hasPotionEffect(badEffect)) {
+                            player.removePotionEffect(badEffect);
+                        }
                     }
                     player.setRemainingAir(player.getMaximumAir());
                     player.addPotionEffect(new PotionEffect(PotionEffectType.WATER_BREATHING, 260, 0, false, false, false));
@@ -194,7 +209,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         });
     }
 
-    // 10강 방패: 레벨업 시 모든 갑옷 + 방패 내구도 100% 수리
+    // 10강 방패: 레벨업 시 모든 아이템 내구도 100% 수리
     @EventHandler
     public void onPlayerLevelUp(PlayerLevelChangeEvent event) {
         if (event.getNewLevel() <= event.getOldLevel()) return;
@@ -209,22 +224,27 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         if (!hasMaxShield) return;
 
         boolean repairedAny = false;
+        for (ItemStack item : inv.getContents()) {
+            if (repairItem(item)) {
+                repairedAny = true;
+            }
+        }
         for (ItemStack armor : inv.getArmorContents()) {
             if (repairItem(armor)) {
                 repairedAny = true;
             }
         }
-        if (mainHand.getType() == Material.SHIELD && repairItem(mainHand)) {
+        if (repairItem(mainHand)) {
             repairedAny = true;
         }
-        if (offHand.getType() == Material.SHIELD && repairItem(offHand)) {
+        if (repairItem(offHand)) {
             repairedAny = true;
         }
 
         if (repairedAny) {
             player.getWorld().playSound(player.getLocation(), Sound.BLOCK_ANVIL_USE, 0.8f, 1.4f);
             player.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, player.getLocation().add(0, 1.0, 0), 12, 0.4, 0.5, 0.4, 0.05);
-            player.sendMessage(ChatColor.AQUA + "[방패 10★] 레벨업 효과로 모든 갑옷과 방패의 내구도가 완전히 복구되었습니다!");
+            player.sendMessage(ChatColor.AQUA + "[방패 10★] 레벨업 효과로 모든 아이템의 내구도가 완전히 복구되었습니다!");
         }
     }
 
@@ -982,7 +1002,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             }
         } else if (type == Material.SHIELD) {
             if (stars >= MAX_STARS) {
-                lore.add(1, ChatColor.AQUA + "특수 효과: 레벨업 시 모든 갑옷·방패 내구도 100% 수리!");
+                lore.add(1, ChatColor.AQUA + "특수 효과: 레벨업 시 모든 아이템 내구도 100% 수리!");
             }
         } else if (type == Material.TOTEM_OF_UNDYING) {
             if (stars >= MAX_STARS) {
@@ -998,7 +1018,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             addBonus(meta, "armor", stars * 2.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.HEAD, stars);
             addBonus(meta, "armor_toughness", stars * 1.2, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.HEAD, stars);
             if (stars >= MAX_STARS) {
-                lore.add(1, ChatColor.AQUA + "특수 효과: 화염·독·폭발 면역 + 수중 호흡 + 야간 투시 + 포화!");
+                lore.add(1, ChatColor.AQUA + "특수 효과: 화염·독·폭발 면역 + 디버프 면역 + 수중 호흡 + 야간 투시 + 포화!");
             }
         } else if (name.endsWith("_CHESTPLATE")) {
             addBonus(meta, "armor", stars * 2.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.CHEST, stars);
