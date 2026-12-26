@@ -40,6 +40,7 @@ import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.util.Vector;
 
@@ -65,6 +66,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
 
     private final Set<UUID> doubleJumpReady = new HashSet<>();
     private final Set<UUID> mining3x3 = new HashSet<>();
+    private final Set<UUID> helmetVisionApplied = new HashSet<>();
 
     private static final double[][] RATES = {
             {0.95, 0.00},
@@ -89,27 +91,43 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         Objects.requireNonNull(getCommand("sf")).setExecutor(this);
         Bukkit.getPluginManager().registerEvents(this, this);
 
+        // 2초(40틱)마다: 투구 10강(독 제거 + 야간 투시 + 포화) / 갑옷(체력 자동 회복)
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             for (Player player : Bukkit.getOnlinePlayers()) {
                 if (player.isDead()) continue;
+
+                // 투구 체크
                 ItemStack helmet = player.getInventory().getHelmet();
-                if (helmet == null || !helmet.getType().name().endsWith("_HELMET")) continue;
+                int helmetStars = (helmet != null && helmet.getType().name().endsWith("_HELMET"))
+                        ? getStars(helmet) : 0;
 
-                int stars = getStars(helmet);
-                if (stars <= 0) continue;
-
-                if (stars >= MAX_STARS && player.hasPotionEffect(PotionEffectType.POISON)) {
-                    player.removePotionEffect(PotionEffectType.POISON);
+                if (helmetStars >= MAX_STARS) {
+                    if (player.hasPotionEffect(PotionEffectType.POISON)) {
+                        player.removePotionEffect(PotionEffectType.POISON);
+                    }
+                    player.addPotionEffect(new PotionEffect(PotionEffectType.NIGHT_VISION, 260, 0, false, false, false));
+                    player.addPotionEffect(new PotionEffect(PotionEffectType.SATURATION, 100, 0, false, false, false));
+                    helmetVisionApplied.add(player.getUniqueId());
+                } else if (helmetVisionApplied.remove(player.getUniqueId())) {
+                    player.removePotionEffect(PotionEffectType.NIGHT_VISION);
+                    player.removePotionEffect(PotionEffectType.SATURATION);
                 }
 
-                Attribute maxHpAttr = attr("max_health");
-                double maxHp = (maxHpAttr != null && player.getAttribute(maxHpAttr) != null)
-                        ? Objects.requireNonNull(player.getAttribute(maxHpAttr)).getValue()
-                        : 20.0;
+                // 갑옷 체크: 2초마다 체력 자동 회복
+                ItemStack chestplate = player.getInventory().getChestplate();
+                if (chestplate != null && chestplate.getType().name().endsWith("_CHESTPLATE")) {
+                    int chestStars = getStars(chestplate);
+                    if (chestStars > 0) {
+                        Attribute maxHpAttr = attr("max_health");
+                        double maxHp = (maxHpAttr != null && player.getAttribute(maxHpAttr) != null)
+                                ? Objects.requireNonNull(player.getAttribute(maxHpAttr)).getValue()
+                                : 20.0;
 
-                if (player.getHealth() < maxHp) {
-                    double healAmount = stars * 0.25;
-                    player.setHealth(Math.min(maxHp, player.getHealth() + healAmount));
+                        if (player.getHealth() < maxHp) {
+                            double healAmount = chestStars * 0.25;
+                            player.setHealth(Math.min(maxHp, player.getHealth() + healAmount));
+                        }
+                    }
                 }
             }
         }, 40L, 40L);
@@ -202,7 +220,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         if (stars <= 0) return;
         if (!(event.getProjectile() instanceof Arrow originalArrow)) return;
 
-        // 1~10강 별도 스탯: 화살 데미지 + 속도 배율
         double bonusDamage = stars * 1.5;
         double speedMultiplier = 1.0 + (stars * 0.04);
 
@@ -216,7 +233,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             originalArrow.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
         }
 
-        // 10강: 부채꼴 대신 3x3 격자(총 9발) 동시 발사
         if (stars >= MAX_STARS) {
             Vector forward = baseDir.clone();
             Vector worldUp = Math.abs(forward.getY()) > 0.99 ? new Vector(0, 0, 1) : new Vector(0, 1, 0);
@@ -228,7 +244,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
 
             for (int gx : offsets) {
                 for (int gy : offsets) {
-                    if (gx == 0 && gy == 0) continue; // 중앙 1발은 originalArrow가 담당
+                    if (gx == 0 && gy == 0) continue;
 
                     Vector dir = forward.clone()
                             .add(right.clone().multiply(Math.tan(spreadRad) * gx))
@@ -294,6 +310,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         if (!(event.getEntity() instanceof Player player)) return;
         EntityDamageEvent.DamageCause cause = event.getCause();
 
+        // 10강 부츠: 낙하 데미지 면역
         if (cause == EntityDamageEvent.DamageCause.FALL) {
             ItemStack boots = player.getInventory().getBoots();
             if (boots != null && boots.getType().name().endsWith("_BOOTS") && getStars(boots) >= MAX_STARS) {
@@ -302,26 +319,20 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             return;
         }
 
+        // 10강 투구: 화염 + 독 + 폭발 데미지 면역
         if (cause == EntityDamageEvent.DamageCause.FIRE
                 || cause == EntityDamageEvent.DamageCause.FIRE_TICK
                 || cause == EntityDamageEvent.DamageCause.LAVA
                 || cause == EntityDamageEvent.DamageCause.HOT_FLOOR
-                || cause == EntityDamageEvent.DamageCause.POISON) {
+                || cause == EntityDamageEvent.DamageCause.POISON
+                || cause == EntityDamageEvent.DamageCause.ENTITY_EXPLOSION
+                || cause == EntityDamageEvent.DamageCause.BLOCK_EXPLOSION) {
             ItemStack helmet = player.getInventory().getHelmet();
             if (helmet != null && helmet.getType().name().endsWith("_HELMET") && getStars(helmet) >= MAX_STARS) {
                 event.setCancelled(true);
                 if (cause == EntityDamageEvent.DamageCause.FIRE_TICK || cause == EntityDamageEvent.DamageCause.FIRE) {
                     player.setFireTicks(0);
                 }
-            }
-            return;
-        }
-
-        if (cause == EntityDamageEvent.DamageCause.ENTITY_EXPLOSION
-                || cause == EntityDamageEvent.DamageCause.BLOCK_EXPLOSION) {
-            ItemStack chest = player.getInventory().getChestplate();
-            if (chest != null && chest.getType().name().endsWith("_CHESTPLATE") && getStars(chest) >= MAX_STARS) {
-                event.setCancelled(true);
             }
         }
     }
@@ -422,8 +433,10 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
 
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
-        doubleJumpReady.remove(event.getPlayer().getUniqueId());
-        mining3x3.remove(event.getPlayer().getUniqueId());
+        UUID id = event.getPlayer().getUniqueId();
+        doubleJumpReady.remove(id);
+        mining3x3.remove(id);
+        helmetVisionApplied.remove(id);
     }
 
     @EventHandler
@@ -770,16 +783,14 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             addBonus(meta, "armor", stars * 2.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.HEAD, stars);
             addBonus(meta, "armor_toughness", stars * 1.2, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.HEAD, stars);
             if (stars >= MAX_STARS) {
-                lore.add(1, ChatColor.AQUA + "특수 효과: 2초마다 체력 " + String.format("%.2f", stars * 0.25) + " 회복 + 화염·독 완전 면역!");
-            } else if (stars > 0) {
-                lore.add(1, ChatColor.AQUA + "특수 효과: 2초마다 체력 " + String.format("%.2f", stars * 0.25) + " 자동 회복");
+                lore.add(1, ChatColor.AQUA + "특수 효과: 화염·독·폭발 면역 + 야간 투시 + 포화!");
             }
         } else if (name.endsWith("_CHESTPLATE")) {
             addBonus(meta, "armor", stars * 2.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.CHEST, stars);
             addBonus(meta, "max_health", stars * 4.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.CHEST, stars);
             addBonus(meta, "armor_toughness", stars * 1.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.CHEST, stars);
-            if (stars >= MAX_STARS) {
-                lore.add(1, ChatColor.AQUA + "특수 효과: 폭발 데미지 완전 면역!");
+            if (stars > 0) {
+                lore.add(1, ChatColor.AQUA + "특수 효과: 2초마다 체력 " + String.format("%.2f", stars * 0.25) + " 자동 회복");
             }
         } else if (name.endsWith("_LEGGINGS")) {
             addBonus(meta, "armor", stars * 2.2, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.LEGS, stars);
