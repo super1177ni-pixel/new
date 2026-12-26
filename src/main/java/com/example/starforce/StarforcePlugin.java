@@ -197,24 +197,54 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         if (!(event.getEntity() instanceof Player player)) return;
         ItemStack bow = event.getBow();
         if (bow == null || bow.getType() != Material.BOW) return;
-        if (getStars(bow) < MAX_STARS) return;
+
+        int stars = getStars(bow);
+        if (stars <= 0) return;
         if (!(event.getProjectile() instanceof Arrow originalArrow)) return;
 
-        originalArrow.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
+        // 1~10강 별도 스탯: 화살 데미지 + 속도 배율
+        double bonusDamage = stars * 1.5;
+        double speedMultiplier = 1.0 + (stars * 0.04);
 
-        Vector baseVelocity = originalArrow.getVelocity();
-        double speed = baseVelocity.length();
-        double[] angles = {-16, -12, -8, -4, 4, 8, 12, 16};
+        Vector baseDir = originalArrow.getVelocity().clone().normalize();
+        double speed = originalArrow.getVelocity().length() * speedMultiplier;
 
-        for (double deg : angles) {
-            Vector dir = baseVelocity.clone().rotateAroundY(Math.toRadians(deg)).normalize().multiply(speed);
-            Arrow extra = player.launchProjectile(Arrow.class, dir);
-            extra.setDamage(originalArrow.getDamage());
-            extra.setCritical(originalArrow.isCritical());
-            extra.setFireTicks(originalArrow.getFireTicks());
-            extra.setKnockbackStrength(originalArrow.getKnockbackStrength());
-            extra.setPickupStatus(AbstractArrow.PickupStatus.CREATIVE_ONLY);
-            extra.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
+        originalArrow.setDamage(originalArrow.getDamage() + bonusDamage);
+        originalArrow.setVelocity(baseDir.clone().multiply(speed));
+
+        if (stars >= MAX_STARS) {
+            originalArrow.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
+        }
+
+        // 10강: 부채꼴 대신 3x3 격자(총 9발) 동시 발사
+        if (stars >= MAX_STARS) {
+            Vector forward = baseDir.clone();
+            Vector worldUp = Math.abs(forward.getY()) > 0.99 ? new Vector(0, 0, 1) : new Vector(0, 1, 0);
+            Vector right = forward.clone().crossProduct(worldUp).normalize();
+            Vector up = right.clone().crossProduct(forward).normalize();
+
+            double spreadRad = Math.toRadians(4.0);
+            int[] offsets = {-1, 0, 1};
+
+            for (int gx : offsets) {
+                for (int gy : offsets) {
+                    if (gx == 0 && gy == 0) continue; // 중앙 1발은 originalArrow가 담당
+
+                    Vector dir = forward.clone()
+                            .add(right.clone().multiply(Math.tan(spreadRad) * gx))
+                            .add(up.clone().multiply(Math.tan(spreadRad) * gy))
+                            .normalize()
+                            .multiply(speed);
+
+                    Arrow extra = player.launchProjectile(Arrow.class, dir);
+                    extra.setDamage(originalArrow.getDamage());
+                    extra.setCritical(originalArrow.isCritical());
+                    extra.setFireTicks(originalArrow.getFireTicks());
+                    extra.setKnockbackStrength(originalArrow.getKnockbackStrength());
+                    extra.setPickupStatus(AbstractArrow.PickupStatus.CREATIVE_ONLY);
+                    extra.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
+                }
+            }
         }
     }
 
@@ -726,7 +756,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             addBonus(meta, "attack_speed", stars * 0.20, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
         } else if (item.getType() == Material.BOW) {
             if (stars >= MAX_STARS) {
-                lore.add(1, ChatColor.AQUA + "특수 효과: 화살 9발 동시 발사 + 착탄 폭발!");
+                lore.add(1, ChatColor.AQUA + "특수 효과: 화살 피해 +" + String.format("%.1f", stars * 1.5) + " / 속도 +" + (stars * 4) + "% / 3x3(9발) 폭발!");
+            } else if (stars > 0) {
+                lore.add(1, ChatColor.AQUA + "특수 효과: 화살 피해 +" + String.format("%.1f", stars * 1.5) + " / 속도 +" + (stars * 4) + "%");
             }
         } else if (name.endsWith("_PICKAXE")) {
             addBonus(meta, "mining_efficiency", stars * 2.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
