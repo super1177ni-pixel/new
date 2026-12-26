@@ -841,4 +841,354 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         }
         gui.setItem(22, infoBtn);
 
-        player.openInventory
+        player.openInventory(gui);
+    }
+
+    private void openEnhanceGui(Player player, ItemStack handItem) {
+        Inventory gui = Bukkit.createInventory(null, 27, ENHANCE_GUI_TITLE);
+        fillBorder(gui, Material.GRAY_STAINED_GLASS_PANE);
+
+        int stars = getStars(handItem);
+        gui.setItem(13, handItem.clone());
+
+        ItemStack btn = new ItemStack(Material.ANVIL);
+        ItemMeta meta = btn.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName(ChatColor.GOLD + "스타포스 강화 실행 (주문서 1장 소모)");
+            List<String> lore = new ArrayList<>();
+            lore.add(ChatColor.YELLOW + "현재 성급: " + "★".repeat(stars) + "☆".repeat(MAX_STARS - stars) + " (" + stars + "/" + MAX_STARS + ")");
+            if (stars >= MAX_STARS) {
+                lore.add(ChatColor.GOLD + "이미 최대 성급입니다!");
+            } else {
+                double[] rate = getRateForItem(handItem.getType(), stars);
+                double success = rate[0] * 100;
+                double destroy = rate[1] * 100;
+                double fail = Math.max(0, 100.0 - success - destroy);
+                if (isSpear(handItem.getType())) {
+                    lore.add(ChatColor.LIGHT_PURPLE + "※ 창 계열 강화 확률 패널티 적용");
+                }
+                lore.add(ChatColor.GREEN + String.format("성공 확률: %.1f%%", success));
+                lore.add(ChatColor.RED + String.format("실패(1성 하락) 확률: %.1f%%", fail));
+                lore.add(ChatColor.DARK_RED + String.format("파괴 확률: %.1f%%", destroy));
+                lore.add("");
+                lore.add(ChatColor.AQUA + "클릭하여 강화를 시도합니다.");
+            }
+            meta.setLore(lore);
+            btn.setItemMeta(meta);
+        }
+        gui.setItem(22, btn);
+
+        player.openInventory(gui);
+    }
+
+    private void fillBorder(Inventory gui, Material pane) {
+        ItemStack glass = new ItemStack(pane);
+        ItemMeta meta = glass.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName(" ");
+            glass.setItemMeta(meta);
+        }
+        for (int i = 0; i < gui.getSize(); i++) {
+            gui.setItem(i, glass);
+        }
+    }
+
+    @EventHandler
+    public void onInventoryClick(InventoryClickEvent event) {
+        String title = event.getView().getTitle();
+        if (!title.equals(ENCHANT_GUI_TITLE) && !title.equals(ENHANCE_GUI_TITLE)) {
+            if (event.getWhoClicked() instanceof Player player) {
+                Bukkit.getScheduler().runTask(this, () -> syncJumpFlightPermission(player));
+            }
+            return;
+        }
+
+        event.setCancelled(true);
+        if (!(event.getWhoClicked() instanceof Player player)) return;
+        if (event.getRawSlot() != 22) return;
+
+        ItemStack handItem = player.getInventory().getItemInMainHand();
+        if (!isTargetEquipment(handItem.getType())) {
+            player.closeInventory();
+            player.sendMessage(ChatColor.RED + "손에 장비를 들고 있어야 합니다.");
+            return;
+        }
+
+        if (title.equals(ENCHANT_GUI_TITLE)) {
+            if (!consumeScroll(player, "enchant")) {
+                player.sendMessage(ChatColor.RED + "인벤토리에 [마법부여 주문서]가 필요합니다!");
+                return;
+            }
+            handleReroll(player, handItem);
+            openEnchantGui(player, handItem);
+        } else if (title.equals(ENHANCE_GUI_TITLE)) {
+            if (handItem.getEnchantments().isEmpty()) {
+                player.closeInventory();
+                player.sendMessage(ChatColor.RED + "먼저 마법부여대에서 인챈트를 해야 강화할 수 있습니다!");
+                return;
+            }
+            if (!consumeScroll(player, "enhance")) {
+                player.sendMessage(ChatColor.RED + "인벤토리에 [강화 주문서]가 필요합니다!");
+                return;
+            }
+            boolean destroyed = handleEnhance(player, handItem);
+            if (destroyed) {
+                player.closeInventory();
+            } else {
+                openEnhanceGui(player, player.getInventory().getItemInMainHand());
+            }
+        }
+        syncJumpFlightPermission(player);
+    }
+
+    private void handleReroll(Player player, ItemStack item) {
+        ItemMeta meta = item.getItemMeta();
+        if (meta == null) return;
+
+        int currentLines = getEnchantLines(item);
+        if (currentLines < MAX_ENCHANT_LINES && ThreadLocalRandom.current().nextDouble() < LINE_EXPAND_CHANCE) {
+            currentLines++;
+            player.sendMessage(ChatColor.GOLD + "✦ 대박! 인챈트 줄이 영구적으로 " + currentLines + "줄로 늘어났습니다!");
+            player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 0.8f, 1.4f);
+        }
+        meta.getPersistentDataContainer().set(enchantLinesKey, PersistentDataType.INTEGER, currentLines);
+
+        for (Enchantment ench : new ArrayList<>(meta.getEnchants().keySet())) {
+            meta.removeEnchant(ench);
+        }
+
+        List<Enchantment> pool = getEnchantPool(item);
+        if (pool.isEmpty()) {
+            player.sendMessage(ChatColor.RED + "마법부여 옵션을 굴릴 수 없는 아이템입니다.");
+            return;
+        }
+
+        ThreadLocalRandom rng = ThreadLocalRandom.current();
+        int count = Math.min(currentLines, pool.size());
+        Collections.shuffle(pool, rng);
+
+        for (int i = 0; i < count; i++) {
+            Enchantment chosen = pool.get(i);
+            int level = rng.nextInt(1, chosen.getMaxLevel() + 1);
+            meta.addEnchant(chosen, level, true);
+        }
+
+        item.setItemMeta(meta);
+        player.playSound(player.getLocation(), Sound.BLOCK_ENCHANTMENT_TABLE_USE, 1f, 1.2f);
+        player.sendMessage(ChatColor.LIGHT_PURPLE + "[마법부여] " + ChatColor.WHITE + "옵션이 재설정되었습니다! (현재 " + currentLines + "줄)");
+    }
+
+    private boolean handleEnhance(Player player, ItemStack item) {
+        int currentStars = getStars(item);
+        if (currentStars >= MAX_STARS) {
+            player.sendMessage(ChatColor.GOLD + "이미 최대 성급(" + MAX_STARS + "★)입니다.");
+            return false;
+        }
+
+        double[] rate = getRateForItem(item.getType(), currentStars);
+        double roll = ThreadLocalRandom.current().nextDouble();
+
+        if (roll < rate[0]) {
+            int nextStars = currentStars + 1;
+            setStarsAndStats(item, nextStars);
+            player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1.3f);
+            player.sendMessage(ChatColor.GREEN + "[스타포스] 강화 성공! (" + currentStars + "★ → " + nextStars + "★)");
+            if (nextStars >= 8) {
+                Bukkit.broadcastMessage(ChatColor.GOLD + "[알림] " + player.getName() + "님이 " + nextStars + "★ 강화에 성공했습니다!");
+            }
+            return false;
+        } else if (roll < rate[0] + rate[1]) {
+            String itemName = item.getType().name();
+            player.getInventory().setItemInMainHand(new ItemStack(Material.AIR));
+            player.getWorld().playSound(player.getLocation(), Sound.ENTITY_WITHER_BREAK_BLOCK, 1f, 0.7f);
+            Bukkit.broadcastMessage(ChatColor.DARK_RED + "[파괴] " + ChatColor.RED + player.getName() + "님의 " + currentStars + "★ " + itemName + " 장비가 파괴되었습니다!");
+            return true;
+        } else {
+            int nextStars = Math.max(0, currentStars - 1);
+            setStarsAndStats(item, nextStars);
+            player.getWorld().playSound(player.getLocation(), Sound.BLOCK_ANVIL_LAND, 1f, 0.8f);
+            player.sendMessage(ChatColor.RED + "[스타포스] 강화 실패! (" + currentStars + "★ → " + nextStars + "★)");
+            return false;
+        }
+    }
+
+    private ItemStack createScroll(String type, String displayName, String loreText, int amount) {
+        ItemStack scroll = new ItemStack(Material.PAPER, amount);
+        ItemMeta meta = scroll.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName(displayName);
+            meta.setLore(List.of(ChatColor.GRAY + loreText));
+            meta.getPersistentDataContainer().set(scrollTypeKey, PersistentDataType.STRING, type);
+            scroll.setItemMeta(meta);
+        }
+        return scroll;
+    }
+
+    private boolean consumeScroll(Player player, String type) {
+        PlayerInventory inv = player.getInventory();
+        for (int i = 0; i < inv.getSize(); i++) {
+            ItemStack item = inv.getItem(i);
+            if (item == null || item.getType() != Material.PAPER || !item.hasItemMeta()) continue;
+            String tag = item.getItemMeta().getPersistentDataContainer().get(scrollTypeKey, PersistentDataType.STRING);
+            if (type.equals(tag)) {
+                item.setAmount(item.getAmount() - 1);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isTargetEquipment(Material type) {
+        String name = type.name();
+        return name.endsWith("_SWORD")
+                || name.endsWith("_AXE")
+                || name.endsWith("_PICKAXE")
+                || name.endsWith("_SHOVEL")
+                || name.endsWith("_HOE")
+                || name.endsWith("_HELMET")
+                || name.endsWith("_CHESTPLATE")
+                || name.endsWith("_LEGGINGS")
+                || name.endsWith("_BOOTS")
+                || name.equals("MACE")
+                || isSpear(type)
+                || type == Material.BOW
+                || type == Material.CROSSBOW
+                || type == Material.SHIELD
+                || type == Material.TOTEM_OF_UNDYING
+                || type == Material.FISHING_ROD;
+    }
+
+    private int getStars(ItemStack item) {
+        if (item == null || !item.hasItemMeta()) return 0;
+        return item.getItemMeta().getPersistentDataContainer().getOrDefault(starKey, PersistentDataType.INTEGER, 0);
+    }
+
+    private int getEnchantLines(ItemStack item) {
+        if (item == null || !item.hasItemMeta()) return 1;
+        ItemMeta meta = item.getItemMeta();
+        int savedLines = meta.getPersistentDataContainer().getOrDefault(enchantLinesKey, PersistentDataType.INTEGER, 1);
+        int currentEnchants = meta.getEnchants().size();
+        return Math.min(MAX_ENCHANT_LINES, Math.max(1, Math.max(savedLines, currentEnchants)));
+    }
+
+    private Attribute attr(String key) {
+        return Registry.ATTRIBUTE.get(NamespacedKey.minecraft(key));
+    }
+
+    private void removeOurModifier(ItemMeta meta, Attribute attribute, NamespacedKey key) {
+        if (attribute == null) return;
+        Collection<AttributeModifier> existing = meta.getAttributeModifiers(attribute);
+        if (existing == null || existing.isEmpty()) return;
+        for (AttributeModifier modifier : new ArrayList<>(existing)) {
+            if (modifier.getKey().equals(key)) {
+                meta.removeAttributeModifier(attribute, modifier);
+            }
+        }
+    }
+
+    private void addBonus(ItemMeta meta, String attrKey, double value, AttributeModifier.Operation op, EquipmentSlotGroup slot, int stars) {
+        Attribute attribute = attr(attrKey);
+        if (attribute == null) return;
+        NamespacedKey slotKey = new NamespacedKey(this, "starforce_" + slot.toString().toLowerCase() + "_" + attrKey);
+        removeOurModifier(meta, attribute, slotKey);
+        if (stars > 0) {
+            meta.addAttributeModifier(attribute, new AttributeModifier(slotKey, value, op, slot));
+        }
+    }
+
+    private void setStarsAndStats(ItemStack item, int stars) {
+        ItemMeta meta = item.getItemMeta();
+        if (meta == null) return;
+
+        meta.getPersistentDataContainer().set(starKey, PersistentDataType.INTEGER, stars);
+
+        List<String> lore = meta.hasLore() ? new ArrayList<>(Objects.requireNonNull(meta.getLore())) : new ArrayList<>();
+        lore.removeIf(line -> line.startsWith(ChatColor.GOLD + "스타포스:") || line.startsWith(ChatColor.AQUA + "특수 효과:"));
+        lore.add(0, ChatColor.GOLD + "스타포스: " + "★".repeat(stars) + "☆".repeat(MAX_STARS - stars));
+
+        Material type = item.getType();
+        String name = type.name();
+
+        if (name.endsWith("_SWORD")) {
+            addBonus(meta, "attack_speed", stars * 0.20, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
+            addBonus(meta, "attack_damage", stars * 3.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
+            if (stars >= MAX_STARS) {
+                lore.add(1, ChatColor.AQUA + "특수 효과: 공격 시 피해량의 20% 흡혈!");
+            }
+        } else if (name.endsWith("_AXE")) {
+            addBonus(meta, "attack_damage", stars * 4.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
+            addBonus(meta, "mining_efficiency", stars * 1.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
+        } else if (name.equals("MACE")) {
+            addBonus(meta, "attack_damage", stars * 4.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
+            addBonus(meta, "attack_speed", stars * 0.12, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
+        } else if (isSpear(type)) {
+            addBonus(meta, "attack_damage", stars * 3.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
+            addBonus(meta, "attack_speed", stars * 0.20, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
+            if (type == Material.TRIDENT) {
+                lore.add(1, ChatColor.AQUA + "특수 효과: 비행 궤적 감전 · 적중 시 번개 낙뢰(피해 30) · 투척/귀환 피해 적용!");
+            } else if (stars >= MAX_STARS) {
+                lore.add(1, ChatColor.AQUA + "특수 효과: 워든 초음파 + 공중 무한 점프!");
+            }
+        } else if (type == Material.BOW) {
+            if (stars >= MAX_STARS) {
+                lore.add(1, ChatColor.AQUA + "특수 효과: 화살 피해 +" + String.format("%.1f", stars * BOW_DAMAGE_PER_STAR) + " / 속도 +" + (stars * 4) + "% / 3x3(9발) 폭발!");
+            } else if (stars > 0) {
+                lore.add(1, ChatColor.AQUA + "특수 효과: 화살 피해 +" + String.format("%.1f", stars * BOW_DAMAGE_PER_STAR) + " / 속도 +" + (stars * 4) + "%");
+            }
+        } else if (type == Material.SHIELD) {
+            if (stars >= MAX_STARS) {
+                lore.add(1, ChatColor.AQUA + "특수 효과: 레벨업 시 모든 아이템 내구도 100% 수리!");
+            }
+        } else if (type == Material.TOTEM_OF_UNDYING) {
+            if (stars >= MAX_STARS) {
+                lore.add(1, ChatColor.AQUA + "특수 효과: 부활 시 토템 소모되지 않음!");
+            }
+        } else if (name.endsWith("_PICKAXE")) {
+            addBonus(meta, "mining_efficiency", stars * 2.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
+            addBonus(meta, "attack_damage", stars * 1.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
+            if (stars >= MAX_STARS) {
+                lore.add(1, ChatColor.AQUA + "특수 효과: 3x3 범위 채굴 (웅크리면 1칸)");
+            }
+        } else if (name.endsWith("_HELMET")) {
+            addBonus(meta, "armor", stars * 2.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.HEAD, stars);
+            addBonus(meta, "armor_toughness", stars * 1.2, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.HEAD, stars);
+            if (stars >= MAX_STARS) {
+                lore.add(1, ChatColor.AQUA + "특수 효과: 화염·독·폭발 면역 + 디버프 면역 + 수중 호흡 + 야간 투시 + 포화!");
+            }
+        } else if (name.endsWith("_CHESTPLATE")) {
+            addBonus(meta, "armor", stars * 2.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.CHEST, stars);
+            addBonus(meta, "max_health", stars * 4.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.CHEST, stars);
+            addBonus(meta, "armor_toughness", stars * 1.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.CHEST, stars);
+            if (stars > 0) {
+                lore.add(1, ChatColor.AQUA + "특수 효과: 2초마다 체력 " + String.format("%.2f", stars * 0.25) + " 자동 회복");
+            }
+        } else if (name.endsWith("_LEGGINGS")) {
+            addBonus(meta, "armor", stars * 2.2, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.LEGS, stars);
+            addBonus(meta, "knockback_resistance", Math.min(0.9, stars * 0.12), AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.LEGS, stars);
+            addBonus(meta, "jump_strength", stars * 0.05, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.LEGS, stars);
+            if (stars >= MAX_STARS) {
+                lore.add(1, ChatColor.AQUA + "특수 효과: 공중 1회 더블 점프!");
+            }
+        } else if (name.endsWith("_BOOTS")) {
+            addBonus(meta, "armor", stars * 1.8, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.FEET, stars);
+            addBonus(meta, "movement_speed", stars * 0.07, AttributeModifier.Operation.ADD_SCALAR, EquipmentSlotGroup.FEET, stars);
+            addBonus(meta, "safe_fall_distance", stars * 1.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.FEET, stars);
+            if (stars >= MAX_STARS) {
+                lore.add(1, ChatColor.AQUA + "특수 효과: 낙하 데미지 완전 면역!");
+            }
+        }
+
+        meta.setLore(lore);
+        item.setItemMeta(meta);
+    }
+
+    private List<Enchantment> getEnchantPool(ItemStack item) {
+        List<Enchantment> pool = new ArrayList<>();
+        for (Enchantment ench : Registry.ENCHANTMENT) {
+            if (INCLUDE_CURSED_ENCHANTS || !ench.isCursed()) {
+                pool.add(ench);
+            }
+        }
+        return pool;
+    }
+}
