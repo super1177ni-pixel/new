@@ -72,15 +72,15 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
     private static final int MAX_ENCHANT_LINES = 5;
     private static final double LINE_EXPAND_CHANCE = 0.25;
     private static final boolean INCLUDE_CURSED_ENCHANTS = false;
-    private static final double SWORD_LIFESTEAL_RATIO = 0.20;
+    private static final double SWORD_LIFESTEAL_RATIO = 0.35;
 
-    // 창(7.0 반경 / 40 피해) & 삼지창(7.5 반경 / 30 번개 / 16 궤적 감전)
+    // 창(7.0 반경 / 40 피해) & 삼지창(7.5 반경 / 30 번개 / 28 궤적 감전)
     private static final double SPEAR_SONIC_RADIUS = 7.0;
     private static final double SPEAR_SONIC_DAMAGE = 40.0;
     private static final double TRIDENT_LIGHTNING_DAMAGE = 30.0;
     private static final double TRIDENT_LIGHTNING_RADIUS = 7.5;
     private static final double TRIDENT_FLIGHT_RADIUS = 1.8;
-    private static final double TRIDENT_FLIGHT_DAMAGE = 16.0;
+    private static final double TRIDENT_FLIGHT_DAMAGE = 28.0;
     private static final double SPEAR_SUCCESS_MULTIPLIER = 0.65;
     private static final long SPEAR_RIGHT_CLICK_COOLDOWN_MS = 750L;
     private static final long TRIDENT_RIGHT_CLICK_COOLDOWN_MS = 750L;
@@ -90,9 +90,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
     // 도끼 10강 토르식 부메랑 + 화염 + 착탄 폭발 + 박힘 후 복귀
     private static final long AXE_BOOMERANG_COOLDOWN_MS = 1300L;
     private static final double AXE_BOOMERANG_RANGE = 28.0;
-    private static final double AXE_BOOMERANG_HIT_DAMAGE = 24.0;
+    private static final double AXE_BOOMERANG_HIT_DAMAGE = 38.0;
     private static final double AXE_IMPACT_RADIUS = 6.0;
-    private static final double AXE_IMPACT_DAMAGE = 38.0;
+    private static final double AXE_IMPACT_DAMAGE = 45.0;
     private static final float AXE_EXPLOSION_POWER = 3.6f;
     private static final int AXE_EMBED_TICKS = 5;
 
@@ -587,7 +587,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
                     cur.getWorld().spawnParticle(Particle.CRIT, cur, 6, 0.3, 0.3, 0.3, 0.08);
                     if (embedWait == 0) {
                         returning = true;
-                        owner.playSound(owner.getLocation(), Sound.ENTITY_TRIDENT_RETURN, 1.0f, 1.15f);
+                        owner.playSound(owner.getLocation(), Sound.ITEM_TRIDENT_RETURN, 1.0f, 1.15f);
                     }
                     return;
                 }
@@ -1683,13 +1683,13 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             addBonus(meta, "attack_speed", stars * 0.20, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "attack_damage", stars * 3.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             if (stars >= MAX_STARS) {
-                lore.add(1, ChatColor.AQUA + "특수 효과: 공격 시 피해량의 20% 흡혈!");
+                lore.add(1, ChatColor.AQUA + "특수 효과: 공격 시 피해량의 35% 흡혈!");
             }
         } else if (name.endsWith("_AXE")) {
             addBonus(meta, "attack_damage", stars * 4.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "mining_efficiency", stars * 1.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             if (stars >= MAX_STARS) {
-                lore.add(1, ChatColor.AQUA + "특수 효과: 토르식 세로 회전 화염 부메랑(사거리 28, 쿨 1.3s) · 착탄 폭발·복귀!");
+                lore.add(1, ChatColor.AQUA + "특수 효과: 토르식 세로 회전 화염 부메랑(사거리 28, 쿨 1.3s) · 착탄 폭발(45)·복귀!");
             }
         } else if (name.equals("MACE")) {
             addBonus(meta, "attack_damage", stars * 4.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
@@ -1698,7 +1698,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             addBonus(meta, "attack_damage", stars * 3.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "attack_speed", stars * 0.20, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             if (type == Material.TRIDENT) {
-                lore.add(1, ChatColor.AQUA + "특수 효과: 번개(30, 반경 7.5, 사거리 112, 쿨 0.75s) · 궤적 감전(16)!");
+                lore.add(1, ChatColor.AQUA + "특수 효과: 번개(30, 반경 7.5, 사거리 112, 쿨 0.75s) · 궤적 감전(28)!");
             } else if (stars >= MAX_STARS) {
                 lore.add(1, ChatColor.AQUA + "특수 효과: 워든 초음파(40, 반경 7.0, 사거리 112, 쿨 0.75s) + 공중 무한 점프!");
             }
