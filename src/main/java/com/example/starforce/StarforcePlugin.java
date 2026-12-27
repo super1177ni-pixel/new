@@ -403,7 +403,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         for (UUID id : new ArrayList<>(activeAxeThrows.keySet())) {
             recallAxeThrow(id, false);
         }
-        activeVerticalAxes.keySet().forEach(id -> recallVerticalAxe(id, false));
+        activeVerticalAxes.keySet().forEach(id -> recallVerticalAxeAnimated(id, false, false));
         activeYonduArrows.keySet().forEach(id -> recallYonduArrow(id, false));
         axeArriveWatchTasks.values().forEach(BukkitTask::cancel);
         extraReviveExpiryTasks.values().forEach(BukkitTask::cancel);
@@ -1003,12 +1003,14 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         player.updateInventory();
     }
 
+    private final Set<UUID> verticalAxeEmbedded = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, Long> verticalAxeEmbedTimeMs = new ConcurrentHashMap<>();
+
     private void launchVerticalAxe(Player player, ItemStack axeItem, int slot) {
         UUID playerId = player.getUniqueId();
         World world = player.getWorld();
         Location start = player.getEyeLocation().clone().add(0, -0.2, 0);
         Vector dir = player.getLocation().getDirection().normalize();
-        float yawRad = (float) Math.toRadians(-player.getLocation().getYaw());
         float zBiasRad = (float) Math.toRadians(-45.0);
 
         ItemStack displayStack = axeItem.clone();
@@ -1022,54 +1024,91 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             d.setInterpolationDuration(1);
         });
 
+        verticalAxeEmbedded.remove(playerId);
+        verticalAxeEmbedTimeMs.remove(playerId);
         verticalAxeLocations.put(playerId, start.clone());
+
         AtomicReference<BukkitTask> taskRef = new AtomicReference<>();
         BukkitTask task = Bukkit.getScheduler().runTaskTimer(this, new Runnable() {
             int tick = 0;
             Location cur = start.clone();
+            boolean embedded = false;
+            int embeddedTicks = 0;
 
             @Override
             public void run() {
                 tick++;
                 Player owner = Bukkit.getPlayer(playerId);
                 BukkitTask self = taskRef.get();
-                if (owner == null || !owner.isOnline() || (tick > 70 && !axeDashPendingRecall.contains(playerId)) || tick > 200) {
+                if (owner == null || !owner.isOnline() || !display.isValid()) {
                     recallVerticalAxe(playerId, true);
                     if (self != null) self.cancel();
                     return;
                 }
 
-                Location next = cur.clone().add(dir.clone().multiply(2.35));
-                if (!next.getBlock().isPassable() && next.getBlock().getType().isOccluding()) {
-                    verticalAxeLocations.put(playerId, cur.clone());
-                    if (display.isValid()) {
-                        display.teleport(cur.clone());
+                if (embedded) {
+                    embeddedTicks++;
+                    // 5초(100틱) 경과 시 자동 회수 (단, 대시 대기 중이면 유지)
+                    if (embeddedTicks >= 100 && !axeDashPendingRecall.contains(playerId)) {
+                        recallVerticalAxe(playerId, true);
+                        if (self != null) self.cancel();
+                        return;
                     }
-                    owner.getWorld().playSound(cur, Sound.BLOCK_ANVIL_LAND, 0.7f, 1.35f);
+                    // 박힌 상태에서도 북/남쪽 축 기준 회전 유지
+                    float northSouthYaw = (float) (Math.PI / 2.0) + (float) Math.sin(tick * 0.15f) * 0.65f;
+                    Quaternionf rot = new Quaternionf()
+                            .rotationY(northSouthYaw)
+                            .rotateZ(zBiasRad);
+                    display.setTransformation(new Transformation(
+                            new Vector3f(0f, 0f, 0f),
+                            rot,
+                            new Vector3f(2.4f, 2.4f, 2.4f),
+                            new Quaternionf()
+                    ));
+                    return;
+                }
+
+                // 미착탄 상태: 일정 시간(70틱) 동안 아무 입력 없으면 자동 회수
+                if (tick > 70 && !axeDashPendingRecall.contains(playerId)) {
+                    recallVerticalAxe(playerId, true);
                     if (self != null) self.cancel();
+                    return;
+                }
+
+                Location next = cur.clone().add(dir.clone().multiply(2.25));
+                if (!next.getBlock().isPassable() && next.getBlock().getType().isOccluding()) {
+                    embedded = true;
+                    verticalAxeEmbedded.add(playerId);
+                    verticalAxeEmbedTimeMs.put(playerId, System.currentTimeMillis());
+                    verticalAxeLocations.put(playerId, cur.clone());
+                    display.teleport(cur.clone());
+                    triggerAxeImpactExplosion(owner, cur);
+                    owner.sendMessage(ChatColor.GOLD + "[도끼 v23] 박힘! 폭발 발생 · 약 5초 후 자동 회수(우클릭 시 즉시 회수).");
                     return;
                 }
 
                 cur = next;
                 verticalAxeLocations.put(playerId, cur.clone());
 
-                Quaternionf leftRot = new Quaternionf()
-                        .rotationY(yawRad + tick * AXE_SPIN_STEP)
+                // 북쪽/남쪽 방향으로 크게 도는 Y축 회전
+                float spinAngle = (float) (Math.PI / 2.0) + tick * (AXE_SPIN_STEP * 1.15f);
+                Quaternionf northSouthRot = new Quaternionf()
+                        .rotationY(spinAngle)
                         .rotateZ(zBiasRad);
                 display.teleport(cur);
                 display.setTransformation(new Transformation(
                         new Vector3f(0f, 0f, 0f),
-                        leftRot,
-                        new Vector3f(1.8f, 1.8f, 1.8f),
+                        northSouthRot,
+                        new Vector3f(2.5f, 2.5f, 2.5f),
                         new Quaternionf()
                 ));
 
                 if (isTranscended(axeItem)) {
-                    owner.getWorld().spawnParticle(Particle.FLAME, cur, 4, 0.25, 0.25, 0.25, 0.02);
+                    owner.getWorld().spawnParticle(Particle.FLAME, cur, 5, 0.35, 0.35, 0.35, 0.03);
                     if (tick % 8 == 0) owner.getWorld().strikeLightningEffect(cur);
                 }
 
-                for (Entity e : owner.getWorld().getNearbyEntities(cur, 3.6, 3.6, 3.6)) {
+                for (Entity e : owner.getWorld().getNearbyEntities(cur, 3.8, 3.8, 3.8)) {
                     if (e instanceof LivingEntity target && !target.getUniqueId().equals(playerId)) {
                         target.damage(AXE_BOOMERANG_HIT_DAMAGE * 0.75, owner);
                     }
@@ -1080,7 +1119,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         taskRef.set(task);
         axeDashPendingRecall.remove(playerId);
         activeVerticalAxes.put(playerId, new ActiveVerticalAxe(axeItem, slot, display, task));
-        player.sendMessage(ChatColor.AQUA + "[도끼 10★ v22] 투척됨! 가만두면 회수되고, 재우클릭 시 투척 위치로 대시합니다.");
+        player.sendMessage(ChatColor.AQUA + "[도끼 v23] 투척됨! 미착탄 우클릭=대시, 미착탄 방치=자동 회수, 박힘=폭발 후 ~5초 뒤 회수.");
     }
 
     private void dashTowardThrownAxe(Player player, Location targetLoc) {
@@ -1100,7 +1139,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
         Vector initialToAxe = targetLoc.toVector().subtract(from.toVector());
         if (initialToAxe.lengthSquared() > 1e-4) {
-            Vector kick = initialToAxe.normalize().multiply(2.4);
+            Vector kick = initialToAxe.normalize().multiply(2.45);
             kick.setY(Math.max(kick.getY(), 0.45));
             player.setVelocity(kick);
         }
@@ -1142,7 +1181,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                     return;
                 }
 
-                Vector pull = toAxe.normalize().multiply(2.35);
+                Vector pull = toAxe.normalize().multiply(2.4);
                 pull.setY(Math.max(pull.getY(), 0.25));
                 owner.setSwimming(true);
                 owner.setGliding(true);
@@ -1229,23 +1268,99 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         axeDashPendingRecall.remove(playerId);
     }
 
+    private final Set<UUID> verticalAxeRecalling = ConcurrentHashMap.newKeySet();
+
     private void recallVerticalAxe(UUID playerId, boolean returnItem) {
+        recallVerticalAxeAnimated(playerId, returnItem, returnItem);
+    }
+
+    private void recallVerticalAxeAnimated(UUID playerId, boolean returnItem, boolean animate) {
+        verticalAxeEmbedded.remove(playerId);
+        verticalAxeEmbedTimeMs.remove(playerId);
         verticalAxeLocations.remove(playerId);
         ActiveVerticalAxe active = activeVerticalAxes.remove(playerId);
         if (active == null) return;
         active.task().cancel();
-        if (active.display().isValid()) active.display().remove();
 
-        Player player = Bukkit.getPlayer(playerId);
-        if (returnItem && player != null && player.isOnline()) {
-            ItemStack cur = player.getInventory().getItem(active.slot());
-            if (cur == null || cur.getType().isAir()) {
-                player.getInventory().setItem(active.slot(), active.item());
-            } else {
-                player.getInventory().addItem(active.item());
+        ItemDisplay display = active.display();
+        Player owner = Bukkit.getPlayer(playerId);
+
+        if (!animate || !returnItem || owner == null || !owner.isOnline() || !display.isValid()
+                || !owner.getWorld().equals(display.getWorld())) {
+            if (display.isValid()) display.remove();
+            if (returnItem && owner != null && owner.isOnline()) {
+                giveVerticalAxeItem(owner, active);
             }
-            player.updateInventory();
+            return;
         }
+
+        if (!verticalAxeRecalling.add(playerId)) {
+            if (display.isValid()) display.remove();
+            giveVerticalAxeItem(owner, active);
+            return;
+        }
+
+        float zBiasRad = (float) Math.toRadians(-45.0);
+        AtomicReference<BukkitTask> ref = new AtomicReference<>();
+        BukkitTask retTask = Bukkit.getScheduler().runTaskTimer(this, new Runnable() {
+            int tick = 0;
+
+            @Override
+            public void run() {
+                tick++;
+                Player p = Bukkit.getPlayer(playerId);
+                BukkitTask self = ref.get();
+                if (p == null || !p.isOnline() || !display.isValid() || tick > 60) {
+                    verticalAxeRecalling.remove(playerId);
+                    if (display.isValid()) display.remove();
+                    if (p != null && p.isOnline()) giveVerticalAxeItem(p, active);
+                    if (self != null) self.cancel();
+                    return;
+                }
+
+                Location target = p.getEyeLocation().clone().add(0, -0.2, 0);
+                Location cur = display.getLocation();
+                Vector toOwner = target.toVector().subtract(cur.toVector());
+                double dist = toOwner.length();
+
+                if (dist <= 2.1) {
+                    verticalAxeRecalling.remove(playerId);
+                    if (display.isValid()) display.remove();
+                    p.playSound(p.getLocation(), Sound.ITEM_TRIDENT_RETURN, 1.0f, 1.15f);
+                    giveVerticalAxeItem(p, active);
+                    if (self != null) self.cancel();
+                    return;
+                }
+
+                Location next = cur.clone().add(toOwner.normalize().multiply(2.45));
+                float spinAngle = (float) (Math.PI / 2.0) + tick * (AXE_SPIN_STEP * 1.15f);
+                Quaternionf northSouthRot = new Quaternionf()
+                        .rotationY(spinAngle)
+                        .rotateZ(zBiasRad);
+                display.teleport(next);
+                display.setTransformation(new Transformation(
+                        new Vector3f(0f, 0f, 0f),
+                        northSouthRot,
+                        new Vector3f(2.5f, 2.5f, 2.5f),
+                        new Quaternionf()
+                ));
+
+                if (isTranscended(active.item())) {
+                    p.getWorld().spawnParticle(Particle.FLAME, next, 4, 0.25, 0.25, 0.25, 0.02);
+                }
+            }
+        }, 1L, 1L);
+        ref.set(retTask);
+    }
+
+    private void giveVerticalAxeItem(Player player, ActiveVerticalAxe active) {
+        ItemStack cur = player.getInventory().getItem(active.slot());
+        if (cur == null || cur.getType().isAir()) {
+            player.getInventory().setItem(active.slot(), active.item());
+        } else {
+            player.getInventory().addItem(active.item());
+        }
+        player.updateInventory();
     }
 
     private ItemStack findSpectralArrowStack(Player player) {
@@ -2397,7 +2512,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         lifestealGuard.remove(id);
         reflectingShieldDamage.remove(id);
         recallAxeThrow(id, true);
-        recallVerticalAxe(id, true);
+        recallVerticalAxeAnimated(id, true, false);
         stopAxeArriveWatcher(id);
         axeWarpFallImmune.remove(id);
         bootAlwaysSlamFallImmune.remove(id);
@@ -2558,7 +2673,12 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 && axeLoc.getWorld() != null && axeLoc.getWorld().equals(player.getWorld())
                 && !axeDashPendingRecall.contains(playerId)) {
             event.setCancelled(true);
-            dashTowardThrownAxe(player, axeLoc);
+            if (verticalAxeEmbedded.contains(playerId)) {
+                recallVerticalAxe(playerId, true);
+                player.sendMessage(ChatColor.AQUA + "[도끼 v23] 박힌 도끼를 회수했습니다.");
+            } else {
+                dashTowardThrownAxe(player, axeLoc);
+            }
             return;
         }
 
@@ -3158,7 +3278,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         return result;
     }
 
-    // === v22 Effect Overrides ===
+    // === v24 Effect Overrides ===
     private final Map<UUID, Long> lastSwordWaveMs = new HashMap<>();
 
     private boolean canUseSwordWave(Player player) {
