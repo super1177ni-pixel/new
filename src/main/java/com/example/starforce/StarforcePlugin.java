@@ -1,3 +1,5 @@
+package com.example.starforce;
+
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -692,12 +694,12 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         villager.setRecipes(recipes);
     }
 
-   private MerchantRecipe createRecipe(ItemStack result, ItemStack ingredient) {
-    MerchantRecipe recipe = new MerchantRecipe(result, Integer.MAX_VALUE);
-    recipe.setExperienceReward(false);
-    recipe.addIngredient(ingredient);
-    return recipe;
-}
+    private MerchantRecipe createRecipe(ItemStack result, ItemStack ingredient) {
+        MerchantRecipe recipe = new MerchantRecipe(result, Integer.MAX_VALUE);
+        recipe.setExperienceReward(false);
+        recipe.addIngredient(ingredient);
+        return recipe;
+    }
 
     private int removeStarforceTraders(Player player, double radius, boolean allWorlds) {
         int count = 0;
@@ -1212,17 +1214,34 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
                     return;
                 }
 
-                LivingEntity nearest = world.getNearbyEntities(arrow.getLocation(), 18, 18, 18).stream()
-                        .filter(e -> e instanceof LivingEntity l && !e.getUniqueId().equals(playerId))
-                        .map(e -> (LivingEntity) e)
-                        .min(Comparator.comparingDouble(l -> l.getLocation().distanceSquared(arrow.getLocation())))
-                        .orElse(null);
+                // 내 시선(조준점)을 따라가며 유도되는 욘두 화살
+                RayTraceResult gazeHit = world.rayTraceBlocks(
+                        owner.getEyeLocation(),
+                        owner.getLocation().getDirection(),
+                        48.0
+                );
+                Location gazeTarget = (gazeHit != null)
+                        ? gazeHit.getHitPosition().toLocation(world)
+                        : owner.getEyeLocation().add(owner.getLocation().getDirection().normalize().multiply(28.0));
 
-                Vector vel = (nearest != null)
-                        ? nearest.getEyeLocation().toVector().subtract(arrow.getLocation().toVector()).normalize().multiply(1.45)
-                        : owner.getLocation().getDirection().normalize().multiply(1.25);
-                arrow.setVelocity(vel);
-                world.spawnParticle(Particle.END_ROD, arrow.getLocation(), 2, 0.05, 0.05, 0.05, 0.01);
+                Vector toGaze = gazeTarget.toVector().subtract(arrow.getLocation().toVector());
+                Vector desiredDir = (toGaze.lengthSquared() > 1e-4)
+                        ? toGaze.normalize()
+                        : owner.getLocation().getDirection().normalize();
+
+                Vector currentVel = arrow.getVelocity();
+                Vector currentDir = (currentVel.lengthSquared() > 1e-4)
+                        ? currentVel.clone().normalize()
+                        : desiredDir.clone();
+
+                Vector blendedDir = currentDir.multiply(0.35).add(desiredDir.multiply(0.65)).normalize();
+                arrow.setVelocity(blendedDir.multiply(1.55));
+                arrow.setRotation(
+                        (float) Math.toDegrees(Math.atan2(-blendedDir.getX(), blendedDir.getZ())),
+                        (float) Math.toDegrees(Math.asin(Math.max(-1.0, Math.min(1.0, -blendedDir.getY()))))
+                );
+                world.spawnParticle(Particle.END_ROD, arrow.getLocation(), 3, 0.06, 0.06, 0.06, 0.01);
+                world.spawnParticle(Particle.SOUL_FIRE_FLAME, arrow.getLocation(), 1, 0.03, 0.03, 0.03, 0.01);
             }
         }, 1L, 1L);
 
@@ -1396,6 +1415,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
 
         int stars = getStars(weapon);
         if (stars < MAX_STARS) return;
+
         if (name.endsWith("_SWORD")) {
             double finalDamage = event.getFinalDamage();
             if (finalDamage <= 0) return;
@@ -2009,8 +2029,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             }
             return;
         }
-        if (handItem.getType() == Material.BOW) {
-            if ((lastYonduTick == null || lastYonduTick != currentTick) && consumeOneSpectralArrow(player)) {
+        if (handItem.getType() == Material.BOW && player.isSneaking()) {
+            if (lastYonduTick == null || lastYonduTick != currentTick) {
+                consumeOneSpectralArrow(player);
                 event.setCancelled(true);
                 lastYonduToggleTick.put(playerId, currentTick);
                 launchYonduArrow(player, handItem, player.getInventory().getHeldItemSlot());
@@ -2095,7 +2116,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             );
             Location targetLoc = (hit != null)
                     ? hit.getHitPosition().toLocation(player.getWorld())
-                : player.getEyeLocation().add(player.getEyeLocation().getDirection().multiply(24.0));
+                    : player.getEyeLocation().add(player.getEyeLocation().getDirection().multiply(24.0));
 
             triggerWardenSonicBoom(player, targetLoc);
         }
