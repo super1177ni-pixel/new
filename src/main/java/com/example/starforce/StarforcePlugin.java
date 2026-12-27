@@ -697,6 +697,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         recipe.setExperienceReward(false);
         recipe.addIngredient(ingredient);
         return recipe;
+ return recipe;
     }
 
     private int removeStarforceTraders(Player player, double radius, boolean allWorlds) {
