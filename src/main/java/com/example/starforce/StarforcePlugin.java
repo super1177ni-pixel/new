@@ -1818,32 +1818,58 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         World world = target.getWorld();
         if (world == null) return;
 
-        float yield = transcended ? 14.0f : Math.max(2.5f, 1.5f + stars * 0.55f);
-        double radius = transcended ? 20.0 : Math.max(5.0, 4.0 + stars * 0.8);
-        double damage = transcended ? 110.0 : Math.max(16.0, 10.0 + stars * 4.5);
-        int particles = transcended ? 240 : Math.max(40, 25 + stars * 10);
+        float yield = transcended ? 20.0f : Math.max(4.5f, 3.0f + stars * 0.9f);
+        double radius = transcended ? 26.0 : Math.max(7.5, 6.0 + stars * 1.1);
+        double damage = transcended ? 150.0 : Math.max(22.0, 14.0 + stars * 5.5);
+        int particles = transcended ? 360 : Math.max(70, 45 + stars * 15);
+        float scale = transcended ? 6.5f : Math.min(4.2f, 1.6f + stars * 0.25f);
 
-        Location spawn = target.clone().add(0, transcended ? 46.0 : 32.0, 0);
+        Location spawn = target.clone().add(0, transcended ? 54.0 : 38.0, 0);
         org.bukkit.entity.LargeFireball meteor = world.spawn(spawn, org.bukkit.entity.LargeFireball.class, fb -> {
             fb.setShooter(caster);
-            fb.setDirection(new Vector(0, transcended ? -2.0 : -1.5, 0));
-            fb.setVelocity(new Vector(0, transcended ? -2.0 : -1.5, 0));
+            fb.setDirection(new Vector(0, transcended ? -2.2 : -1.7, 0));
+            fb.setVelocity(new Vector(0, transcended ? -2.2 : -1.7, 0));
             fb.setYield(yield);
             fb.setIsIncendiary(true);
         });
-        world.playSound(spawn, Sound.ENTITY_ENDER_DRAGON_GROWL, transcended ? 2.0f : 1.1f, transcended ? 0.45f : 0.85f);
 
+        ItemDisplay fireballVisual = world.spawn(spawn, ItemDisplay.class, d -> {
+            d.setItemStack(new ItemStack(Material.FIRE_CHARGE));
+            d.setTeleportDuration(1);
+            d.setInterpolationDuration(1);
+            d.setTransformation(new Transformation(
+                    new Vector3f(0, 0, 0),
+                    new AxisAngle4f(0, 0, 1, 0),
+                    new Vector3f(scale, scale, scale),
+                    new AxisAngle4f(0, 0, 1, 0)
+            ));
+        });
+
+        world.strikeLightningEffect(target);
+        world.playSound(spawn, Sound.ENTITY_ENDER_DRAGON_GROWL, transcended ? 2.4f : 1.4f, transcended ? 0.4f : 0.75f);
+
+        final int[] tickHolder = {0};
         Bukkit.getScheduler().runTaskTimer(this, task -> {
+            tickHolder[0]++;
+            int tick = tickHolder[0];
             if (meteor.isDead() || !meteor.isValid()) {
-                world.spawnParticle(Particle.EXPLOSION_EMITTER, target, transcended ? 10 : 2, transcended ? 4.0 : 1.0, 1.2, transcended ? 4.0 : 1.0, 0.15);
-                world.spawnParticle(Particle.FLAME, target, particles, transcended ? 8.0 : 2.0, 2.0, transcended ? 8.0 : 2.0, 0.25);
-                world.playSound(target, Sound.ENTITY_GENERIC_EXPLODE, transcended ? 2.4f : 1.2f, transcended ? 0.45f : 0.9f);
+                if (fireballVisual.isValid()) fireballVisual.remove();
+                world.strikeLightningEffect(target);
+                int bolts = transcended ? 6 : 2;
+                double boltRing = transcended ? 9.0 : 4.0;
+                for (int i = 0; i < bolts; i++) {
+                    double angle = (2.0 * Math.PI * i) / bolts;
+                    world.strikeLightningEffect(target.clone().add(Math.cos(angle) * boltRing, 0, Math.sin(angle) * boltRing));
+                }
+                world.spawnParticle(Particle.EXPLOSION_EMITTER, target, transcended ? 14 : 5, transcended ? 5.0 : 1.8, 1.5, transcended ? 5.0 : 1.8, 0.2);
+                world.spawnParticle(Particle.FLAME, target, particles, transcended ? 10.0 : 3.5, 2.5, transcended ? 10.0 : 3.5, 0.3);
+                world.playSound(target, Sound.ENTITY_GENERIC_EXPLODE, transcended ? 2.8f : 1.6f, transcended ? 0.4f : 0.75f);
                 netherStarBlastImmune.add(caster.getUniqueId());
                 try {
                     for (Entity e : world.getNearbyEntities(target, radius, radius, radius)) {
                         if (e instanceof LivingEntity living && !living.getUniqueId().equals(caster.getUniqueId())) {
                             living.damage(damage, caster);
-                            living.setFireTicks(transcended ? 240 : 80);
+                            living.setFireTicks(transcended ? 280 : 100);
                         }
                     }
                 } finally {
@@ -1853,8 +1879,20 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 return;
             }
             Location cur = meteor.getLocation();
-            world.spawnParticle(Particle.FLAME, cur, transcended ? 38 : 8, transcended ? 1.8 : 0.4, 1.8, transcended ? 1.8 : 0.4, 0.08);
-            world.spawnParticle(Particle.LARGE_SMOKE, cur, transcended ? 20 : 4, transcended ? 1.4 : 0.3, 1.4, transcended ? 1.4 : 0.3, 0.04);
+            if (fireballVisual.isValid()) {
+                fireballVisual.teleport(cur);
+                fireballVisual.setTransformation(new Transformation(
+                        new Vector3f(0, 0, 0),
+                        new AxisAngle4f(tick * 0.35f, 0.5f, 1.0f, 0.2f),
+                        new Vector3f(scale, scale, scale),
+                        new AxisAngle4f(0, 0, 1, 0)
+                ));
+            }
+            if (tick % 8 == 0) {
+                world.strikeLightningEffect(cur);
+            }
+            world.spawnParticle(Particle.FLAME, cur, transcended ? 55 : 16, transcended ? 2.5 : 0.9, 2.5, transcended ? 2.5 : 0.9, 0.12);
+            world.spawnParticle(Particle.LARGE_SMOKE, cur, transcended ? 30 : 8, transcended ? 2.0 : 0.6, 2.0, transcended ? 2.0 : 0.6, 0.06);
         }, 1L, 1L);
     }
 
@@ -2175,10 +2213,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             }
             return;
         }
-        ItemStack offHandItem = player.getInventory().getItemInOffHand();
-        boolean hasTenStarShield = (handItem.getType() == Material.SHIELD && getStars(handItem) >= MAX_STARS)
-                || (offHandItem.getType() == Material.SHIELD && getStars(offHandItem) >= MAX_STARS);
-        if (hasTenStarShield) {
+        boolean hasTenStarShieldInMainHand = handItem.getType() == Material.SHIELD && getStars(handItem) >= MAX_STARS;
+        if (hasTenStarShieldInMainHand) {
             event.setCancelled(true);
             if (!shieldRepairPromptTokens.containsKey(playerId)) {
                 UUID token = UUID.randomUUID();
@@ -2193,18 +2229,18 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             }
             return;
         }
-        // 0-1) 네더의 별 우클릭 시 시선 기준 약간 뒤쪽으로 메테오 낙하 (1★ 소형 ~ 초월 초대형)
+        // 0-1) 네더의 별 우클릭 시 시선 기준 약간 뒤쪽으로 메테오 낙하 (초장거리 리치 + 대형 화염구 + 번개)
         if (handItem.getType() == Material.NETHER_STAR && getStars(handItem) >= 1) {
             event.setCancelled(true);
             Vector look = player.getEyeLocation().getDirection().normalize();
             RayTraceResult hit = player.getWorld().rayTraceBlocks(
                     player.getEyeLocation(),
                     look,
-                    80.0
+                    180.0
             );
             Location baseTarget = (hit != null)
                     ? hit.getHitPosition().toLocation(player.getWorld())
-                    : player.getLocation().add(look.clone().multiply(20.0));
+                    : player.getLocation().add(look.clone().multiply(45.0));
             Vector backOffset = new Vector(-look.getX(), 0, -look.getZ());
             if (backOffset.lengthSquared() > 1e-4) {
                 baseTarget.add(backOffset.normalize().multiply(3.5));
@@ -2212,7 +2248,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             int stars = getStars(handItem);
             boolean transcended = isTranscended(handItem);
             launchScaledMeteor(player, baseTarget, stars, transcended);
-            player.sendMessage(ChatColor.GOLD + (transcended ? "[초월 별] 초대형 메테오 낙하!" : "[별 " + stars + "★] 메테오 낙하!"));
+            player.sendMessage(ChatColor.GOLD + (transcended ? "[초월 별] 초대형 메테오 + 번개 낙하!" : "[별 " + stars + "★] 메테오 + 번개 낙하!"));
             return;
         }
 
