@@ -113,6 +113,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final float AXE_SPIN_STEP = 0.45f;
     private static final double AXE_ARRIVE_RADIUS_SQ = 2.8 * 2.8;
     private static final double AXE_SLAM_RADIUS = 12.5;
+    private static final double AXE_FLAME_RADIUS = 9.5;
     private static final double AXE_SLAM_DAMAGE = 48.0;
 
     // 신발 10강 5칸 이상 착지 충격파 + 상시 Shift 내리찍기
@@ -125,7 +126,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final double BOW_DAMAGE_PER_STAR = 1.4;
     private static final double BOW_MIN_BASE_DAMAGE = 6.0;
     private static final float BOW_EXPLOSION_POWER = 2.6f;
-    private static final double BOW_EXPLOSION_RADIUS = 8.5;
+    private static final double BOW_EXPLOSION_RADIUS = 11.5;
+    private static final int BOW_EXTRA_ARROW_COUNT = 12; // 1 original + 12 surrounding = 13 total
+    private static final int BOW_BURN_TICKS = 120;
     private static final double BOW_EXPLOSION_EXTRA_DAMAGE = 11.0;
     private static final int YONDU_MAX_TICKS = 1200;
     private static final String YONDU_SOUND_KEY = "starforce:yondu_whistle";
@@ -1047,10 +1050,13 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 cur = next;
                 verticalAxeLocations.put(playerId, cur.clone());
 
+                Vector moveDir = dir.clone().normalize();
+                float dirYaw = (float) Math.atan2(-moveDir.getX(), moveDir.getZ());
+                float dirPitch = (float) Math.asin(Math.max(-1.0, Math.min(1.0, moveDir.getY())));
                 Quaternionf leftRot = new Quaternionf()
-                        .rotateY(yawRad)
-                        .rotateZ(zBiasRad)
-                        .rotateX(tick * AXE_SPIN_STEP);
+                        .rotationY(dirYaw)
+                        .rotateX(-dirPitch + (float) (Math.PI / 2.0))
+                        .rotateZ(zBiasRad + tick * AXE_SPIN_STEP);
                 display.teleport(cur);
                 display.setTransformation(new Transformation(
                         new Vector3f(0f, 0f, 0f),
@@ -1084,6 +1090,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
         axeDashPendingRecall.add(playerId);
         axeWarpFallImmune.add(playerId);
+        bootAlwaysSlamFallImmune.add(playerId);
+        player.setSwimming(true);
+        player.setGliding(true);
+        player.setSwimming(true);
+        player.setGliding(true);
 
         Vector initialToAxe = targetLoc.toVector().subtract(from.toVector());
         if (initialToAxe.lengthSquared() > 1e-4) {
@@ -1119,6 +1130,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
                 if (distSq <= AXE_ARRIVE_RADIUS_SQ || ticks >= 25) {
                     stopAxeArriveWatcher(playerId);
+                    owner.setSwimming(false);
+                    owner.setGliding(false);
                     recallVerticalAxe(playerId, true);
                     triggerAxeSlam(owner, owner.getLocation());
                     Vector finishVel = owner.getLocation().getDirection().normalize().multiply(1.1);
@@ -1129,6 +1142,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
                 Vector pull = toAxe.normalize().multiply(2.35);
                 pull.setY(Math.max(pull.getY(), 0.25));
+                owner.setSwimming(true);
+                owner.setGliding(true);
+                owner.setFallDistance(0f);
                 owner.setVelocity(pull);
                 owner.getWorld().spawnParticle(Particle.FLAME, cur.clone().add(0, 0.8, 0), 6, 0.3, 0.3, 0.3, 0.08);
                 owner.getWorld().spawnParticle(Particle.CLOUD, cur.clone().add(0, 0.8, 0), 4, 0.25, 0.25, 0.25, 0.04);
@@ -1147,7 +1163,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         double radius = transcendedAxe ? AXE_SLAM_RADIUS + 1.5 : AXE_SLAM_RADIUS;
 
         world.spawnParticle(Particle.EXPLOSION_EMITTER, center, 2, 0.35, 0.35, 0.35, 0.04);
-        world.spawnParticle(Particle.FLAME, center.clone().add(0, 0.5, 0), 90, 2.4, 0.8, 2.4, 0.16);
+        world.spawnParticle(Particle.FLAME, center.clone().add(0, 0.5, 0), 240, AXE_FLAME_RADIUS, 1.8, AXE_FLAME_RADIUS, 0.16);
+        world.spawnParticle(Particle.LARGE_SMOKE, center.clone().add(0, 0.5, 0), 60, AXE_FLAME_RADIUS * 0.65, 0.9, AXE_FLAME_RADIUS * 0.65, 0.05);
         world.spawnParticle(Particle.SOUL_FIRE_FLAME, center.clone().add(0, 0.4, 0), 40, 1.8, 0.5, 1.8, 0.08);
         world.spawnParticle(Particle.LAVA, center.clone().add(0, 0.3, 0), 28, 1.6, 0.3, 1.6, 0.06);
         world.spawnParticle(Particle.BLOCK, center, 45, 1.9, 0.3, 1.9, 0.16, Material.STONE.createBlockData());
@@ -1411,12 +1428,18 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
                 spearLoc.add(dir.clone().multiply(2.4));
                 if (display.isValid()) {
+                    float dYaw = (float) Math.atan2(-dir.getX(), dir.getZ());
+                    float dPitch = (float) Math.asin(Math.max(-1.0, Math.min(1.0, dir.getY())));
+                    Quaternionf lyingRot = new Quaternionf()
+                            .rotationY(dYaw)
+                            .rotateX(-dPitch + (float) (Math.PI / 2.0))
+                            .rotateZ(tick * 0.35f);
                     display.teleport(spearLoc);
                     display.setTransformation(new Transformation(
                             new Vector3f(0, 0, 0),
-                            new AxisAngle4f(tick * 0.55f, 0, 1, 0),
+                            lyingRot,
                             new Vector3f(1.4f, 1.4f, 1.4f),
-                            new AxisAngle4f(0, 0, 1, 0)
+                            new Quaternionf()
                     ));
                 }
 
@@ -1439,6 +1462,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 }
 
                 if (tick == 16) {
+                    owner.setSwimming(false);
+                    owner.setGliding(false);
                     triggerTridentLightningArea(owner, owner.getLocation());
                     if (display.isValid()) display.remove();
                 }
@@ -1501,25 +1526,22 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             Vector up = right.clone().crossProduct(forward).normalize();
 
             double spreadRad = transcendedBow ? Math.toRadians(9.5) : Math.toRadians(7.5);
-            int[] offsets = {-2, -1, 0, 1, 2};
+            originalArrow.setFireTicks(Math.max(originalArrow.getFireTicks(), BOW_BURN_TICKS));
 
-            for (int gx : offsets) {
-                for (int gy : offsets) {
-                    if (gx == 0 && gy == 0) continue;
+            for (int i = 0; i < BOW_EXTRA_ARROW_COUNT; i++) {
+                double angle = (2.0 * Math.PI * i) / BOW_EXTRA_ARROW_COUNT;
+                Vector dir = forward.clone()
+                        .add(right.clone().multiply(Math.cos(angle) * Math.tan(spreadRad)))
+                        .add(up.clone().multiply(Math.sin(angle) * Math.tan(spreadRad)))
+                        .normalize()
+                        .multiply(speed);
 
-                    Vector dir = forward.clone()
-                            .add(right.clone().multiply(Math.tan(spreadRad) * (gx / 2.0)))
-                            .add(up.clone().multiply(Math.tan(spreadRad) * (gy / 2.0)))
-                            .normalize()
-                            .multiply(speed);
-
-                    Arrow extra = player.launchProjectile(Arrow.class, dir);
-                    extra.setDamage(totalArrowDamage * 0.55);
-                    extra.setCritical(originalArrow.isCritical());
-                    extra.setFireTicks(originalArrow.getFireTicks() + (transcendedBow ? 60 : 0));
-                    extra.setPickupStatus(AbstractArrow.PickupStatus.CREATIVE_ONLY);
-                    extra.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
-                }
+                Arrow extra = player.launchProjectile(Arrow.class, dir);
+                extra.setDamage(totalArrowDamage * 0.55);
+                extra.setCritical(originalArrow.isCritical());
+                extra.setFireTicks(Math.max(originalArrow.getFireTicks(), BOW_BURN_TICKS));
+                extra.setPickupStatus(AbstractArrow.PickupStatus.CREATIVE_ONLY);
+                extra.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
             }
         }
     }
@@ -2416,11 +2438,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         Block block = event.getClickedBlock();
 
         if (event.getHand() == EquipmentSlot.OFF_HAND) {
-            if (offHandItem.getType() == Material.SHIELD && getStars(offHandItem) >= MAX_STARSSS) {
-                if (!shieldRepairPromptTokens.containsKey(playerId)) {
-                    armShieldRepairPrompt(player);
-                }
-            }
             return;
         }
         if (event.getHand() != EquipmentSlot.HAND) return;
@@ -2548,7 +2565,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
         clearStaleAxeLocks(playerId);
         if (handItem.getType().name().endsWith("_AXE") && getStars(handItem) >= MAX_STARSSS) {
-            if (player.isSneaking()) {
+            if (!player.isSneaking()) {
                 event.setCancelled(true);
                 launchVerticalAxe(player, handItem, player.getInventory().getHeldItemSlot());
                 return;
@@ -2935,9 +2952,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
     private ItemStack getEquippedShield(Player player) {
         ItemStack main = player.getInventory().getItemInMainHand();
-        if (main.getType() == Material.SHIELD) return main;
-        ItemStack off = player.getInventory().getItemInOffHand();
-        return off.getType() == Material.SHIELD ? off : null;
+        return main.getType() == Material.SHIELD ? main : null;
     }
 
     private ItemStack getEquippedTenStarShield(Player player) {
