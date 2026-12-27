@@ -692,13 +692,12 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
         villager.setRecipes(recipes);
     }
 
-    private MerchantRecipe createRecipe(ItemStack result, ItemStack ingredient) {
-        MerchantRecipe recipe = new MerchantRecipe(result, Integer.MAX_VALUE);
-        recipe.setExperienceReward(false);
-        recipe.addIngredient(ingredient);
-        return recipe;
- return recipe;
-    }
+   private MerchantRecipe createRecipe(ItemStack result, ItemStack ingredient) {
+    MerchantRecipe recipe = new MerchantRecipe(result, Integer.MAX_VALUE);
+    recipe.setExperienceReward(false);
+    recipe.addIngredient(ingredient);
+    return recipe;
+}
 
     private int removeStarforceTraders(Player player, double radius, boolean allWorlds) {
         int count = 0;
