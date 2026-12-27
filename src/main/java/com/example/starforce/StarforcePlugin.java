@@ -91,7 +91,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final double TRANSCEND_SUCCESS_RATE = 0.05;
     private static final double CHESTPLATE_TRANSCEND_MAX_HP = 100.0;
 
-    // 창(7.0 반경 / 40 피해) & 삼지창 밸런스 하향 + 토르 급류 대시
     private static final double SPEAR_SONIC_RADIUS = 7.0;
     private static final double SPEAR_SONIC_DAMAGE = 40.0;
     private static final double TRIDENT_LIGHTNING_DAMAGE = 18.0;
@@ -103,7 +102,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final long TRIDENT_RIGHT_CLICK_COOLDOWN_MS = 750L;
     private static final long TRIDENT_RIPTIDE_DASH_COOLDOWN_MS = 900L;
 
-    // 도끼 10강 부메랑 + 화염 + 착탄 폭발 + 세로 회전축 투척/대시 + 내려찍기
     private static final long AXE_BOOMERANG_COOLDOWN_MS = 1300L;
     private static final double AXE_BOOMERANG_RANGE = 42.0;
     private static final double AXE_BOOMERANG_HIT_DAMAGE = 24.0;
@@ -116,13 +114,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final double AXE_FLAME_RADIUS = 9.5;
     private static final double AXE_SLAM_DAMAGE = 48.0;
 
-    // 신발 10강 5칸 이상 착지 충격파 + 상시 Shift 내리찍기
     private static final double BOOTS_SLAM_MIN_FALL = 5.0;
     private static final double BOOTS_SLAM_RADIUS = 5.0;
     private static final double BOOTS_SLAM_DAMAGE = 26.0;
     private static final long BOOTS_SLAM_COOLDOWN_MS = 600L;
 
-    // 활 & 폭발 밸런스 (범위·물량 확장 + 데미지 하향) + 욘두 화살
     private static final double BOW_DAMAGE_PER_STAR = 1.4;
     private static final double BOW_MIN_BASE_DAMAGE = 6.0;
     private static final float BOW_EXPLOSION_POWER = 2.6f;
@@ -135,7 +131,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final double NETHER_STAR_DAMAGE = 60.0;
     private static final double NETHER_STAR_TRANSCEND_DAMAGE = 120.0;
 
-    // 초월 검 24° 부채꼴 초승달 검기
     private static final int CRESCENT_WAVE_FAN_COUNT = 5;
     private static final int CRESCENT_WAVE_BURSTS = 2;
     private static final long CRESCENT_WAVE_BURST_DELAY_TICKS = 2L;
@@ -146,14 +141,12 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final double CRESCENT_WAVE_LIFESTEAL_RATIO = 0.40;
     private static final long SWORD_WAVE_COOLDOWN_MS = 450L;
 
-    // 불토 추가 부활 & 방패 반사/수리
     private static final int EXTRA_REVIVE_LEVEL_COST = 10;
     private static final long EXTRA_REVIVE_PROMPT_TIMEOUT_TICKS = 600L;
     private static final double TEN_STAR_SHIELD_REFLECT_RATIO = 0.80;
     private static final int SHIELD_REPAIR_LEVEL_COST = 1;
     private static final long SHIELD_REPAIR_PROMPT_TIMEOUT_TICKS = 600L;
 
-    // 공중 도약 & 네더의 별 쿨타임
     private static final long INFINITE_JUMP_COOLDOWN_MS = 160L;
     private static final long NETHER_STAR_COOLDOWN_MS = 60_000L;
 
@@ -282,7 +275,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             syncHelmetNightVision(p);
         });
 
-        // 2틱마다: 공중 삼지창 궤적 이펙트 & 스침 감전
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             for (World world : Bukkit.getWorlds()) {
                 for (Trident trident : world.getEntitiesByClass(Trident.class)) {
@@ -317,7 +309,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             tridentFlightHitEntities.keySet().removeIf(uuid -> Bukkit.getEntity(uuid) == null);
         }, 2L, 2L);
 
-        // 1틱마다: 10★ 엔더 진주 방어막
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             for (UUID ownerId : new ArrayList<>(enderPearlShieldActive)) {
                 Player owner = Bukkit.getPlayer(ownerId);
@@ -359,7 +350,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             }
         }, 1L, 1L);
 
-        // 1초(20틱)마다: 투구 10강 버프/디버프 해제, 갑옷 체력 회복, 동기화
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             for (Player player : Bukkit.getOnlinePlayers()) {
                 if (player.isDead()) continue;
@@ -1105,7 +1095,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
                 if (embedded) {
                     embeddedTicks++;
-                    if (embeddedTicks >= 100 && !axeDashPendingRecall.contains(playerId)) {
+                    if (embeddedTicks >= 60 && !axeDashPendingRecall.contains(playerId)) {
                         recallVerticalAxe(playerId, true);
                         if (self != null) self.cancel();
                         return;
@@ -2643,12 +2633,13 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         Player player = event.getPlayer();
         UUID playerId = player.getUniqueId();
         int currentTick = Bukkit.getCurrentTick();
+
+        if (event.getHand() != null && event.getHand() != EquipmentSlot.HAND) return;
+
         ItemStack handItem = player.getInventory().getItemInMainHand();
+        if (handItem == null || handItem.getType().isAir()) return;
         Block block = event.getClickedBlock();
 
-        if (event.getHand() != EquipmentSlot.HAND) return;
-
-        // 일반 하얀 양털은 차단하고 전용 PDC 태그(nimbus_cloud_item)가 붙은 근두운만 허용
         if (isNimbusCloudItem(handItem)) {
             event.setCancelled(true);
             event.setUseInteractedBlock(org.bukkit.event.Event.Result.DENY);
@@ -2802,6 +2793,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         if (handItem.getType().name().endsWith("_AXE") && getStars(handItem) >= MAX_STARSSS) {
             if (!player.isSneaking()) {
                 event.setCancelled(true);
+                event.setUseInteractedBlock(org.bukkit.event.Event.Result.DENY);
+                event.setUseItemInHand(org.bukkit.event.Event.Result.DENY);
                 launchVerticalAxe(player, handItem, player.getInventory().getHeldItemSlot());
                 return;
             }
@@ -2810,6 +2803,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 long last = lastAxeThrowTimeMs.getOrDefault(playerId, 0L);
                 if (now - last >= AXE_BOOMERANG_COOLDOWN_MS) {
                     event.setCancelled(true);
+                    event.setUseInteractedBlock(org.bukkit.event.Event.Result.DENY);
+                    event.setUseItemInHand(org.bukkit.event.Event.Result.DENY);
                     lastAxeThrowTimeMs.put(playerId, now);
                     launchAxeBoomerang(player, handItem, player.getInventory().getHeldItemSlot());
                     return;
@@ -3154,7 +3149,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         return false;
     }
 
-    // 네더의 별, 분광 화살, 엔더 진주는 일반 강화/초월/마법부여 주문서 대상에서 제외
     private boolean isTargetEquipment(Material type) {
         String name = type.name();
         return name.endsWith("_SWORD")
@@ -3319,7 +3313,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: " + getTranscendDescription(type));
         } else if (type == Material.BOW) {
             if (stars >= MAX_STARSSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 활강 · 5x5 격자 폭발 화살");
-            if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: 초월 활강 · 광역 격자 폭발 화살");
+            if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 활강 · 광역 격자 폭발 화살");
         } else if (type == Material.SPECTRAL_ARROW) {
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: 유도 화살");
         } else if (type == Material.SHIELD) {
@@ -3425,7 +3419,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         return result;
     }
 
-    // === 근두운 (Nimbus Cloud - 다회성 전용 태그) ===
     private ItemStack createNimbusCloudItem(int amount) {
         ItemStack item = new ItemStack(Material.WHITE_WOOL, Math.max(1, Math.min(64, amount)));
         ItemMeta meta = item.getItemMeta();
@@ -3613,7 +3606,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }
     }
 
-    // === v34 Effect Overrides ===
     private final Map<UUID, Long> lastSwordWaveMs = new HashMap<>();
 
     private boolean canUseSwordWave(Player player) {
@@ -3687,4 +3679,3 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         player.sendMessage(ChatColor.AQUA + "[스타포스] 전체 규칙이 담긴 가이드북이 지급되었습니다.");
     }
 }
-```[cite: 1]
