@@ -46,7 +46,6 @@ import org.bukkit.event.entity.EntityShootBowEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
-import org.bukkit.event.player.PlayerItemCooldownEvent;
 import org.bukkit.event.player.PlayerItemDamageEvent;
 import org.bukkit.event.player.PlayerItemHeldEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
@@ -3215,19 +3214,13 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
     private void clearShieldCooldownIfMax(Player player) {
         if (getEquippedTenStarShield(player) != null) {
-            player.setCooldown(Material.SHIELD, 0);
+            try {
+                player.setCooldown(Material.SHIELD, 0);
+            } catch (Throwable ignored) {}
         }
     }
 
-    @EventHandler(priority = EventPriority.HIGHEST)
-    public void onShieldCooldownStart(PlayerItemCooldownEvent event) {
-        if (event.getType() != Material.SHIELD) return;
-        Player player = event.getPlayer();
-        if (getEquippedTenStarShield(player) != null) {
-            event.setCancelled(true);
-            Bukkit.getScheduler().runTask(this, () -> player.setCooldown(Material.SHIELD, 0));
-        }
-    }
+
 
     private int getEnchantLines(ItemStack item) {
         if (item == null || !item.hasItemMeta()) return 1;
