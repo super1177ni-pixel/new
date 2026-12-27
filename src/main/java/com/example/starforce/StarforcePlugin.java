@@ -127,7 +127,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final double BOW_MIN_BASE_DAMAGE = 6.0;
     private static final float BOW_EXPLOSION_POWER = 2.6f;
     private static final double BOW_EXPLOSION_RADIUS = 11.5;
-    private static final int BOW_EXTRA_ARROW_COUNT = 12; // 1 original + 12 surrounding = 13 total
+    private static final int BOW_EXTRA_ARROW_COUNT = 12;
     private static final int BOW_BURN_TICKS = 120;
     private static final double BOW_EXPLOSION_EXTRA_DAMAGE = 11.0;
     private static final int YONDU_MAX_TICKS = 1200;
@@ -135,7 +135,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final double NETHER_STAR_DAMAGE = 60.0;
     private static final double NETHER_STAR_TRANSCEND_DAMAGE = 120.0;
 
-    // 초월 검 24° 부채꼴 초승달 검기 (원거리 사거리·피해 강화)
+    // 초월 검 24° 부채꼴 초승달 검기
     private static final int CRESCENT_WAVE_FAN_COUNT = 5;
     private static final int CRESCENT_WAVE_BURSTS = 2;
     private static final long CRESCENT_WAVE_BURST_DELAY_TICKS = 2L;
@@ -153,7 +153,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final int SHIELD_REPAIR_LEVEL_COST = 1;
     private static final long SHIELD_REPAIR_PROMPT_TIMEOUT_TICKS = 600L;
 
-    // 공중 도약 쿨타임(ms)
+    // 공중 도약 & 네더의 별 쿨타임
     private static final long INFINITE_JUMP_COOLDOWN_MS = 160L;
     private static final long NETHER_STAR_COOLDOWN_MS = 60_000L;
 
@@ -201,40 +201,33 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private final Map<UUID, Set<UUID>> tridentFlightHitEntities = new HashMap<>();
     private final Map<UUID, ActiveAxeThrow> activeAxeThrows = new HashMap<>();
 
-    // 세로 회전축 도끼 투척 + 도착 대시 상태
     private final Map<UUID, ActiveVerticalAxe> activeVerticalAxes = new ConcurrentHashMap<>();
     private final Map<UUID, Location> verticalAxeLocations = new ConcurrentHashMap<>();
     private final Set<UUID> axeWarpFallImmune = ConcurrentHashMap.newKeySet();
     private final Set<UUID> axeDashPendingRecall = ConcurrentHashMap.newKeySet();
     private final Map<UUID, BukkitTask> axeArriveWatchTasks = new ConcurrentHashMap<>();
 
-    // 상시 신발 내리찍기 낙뎀 면역
     private final Set<UUID> bootAlwaysSlamFallImmune = ConcurrentHashMap.newKeySet();
     private final Set<UUID> netherStarBlastImmune = ConcurrentHashMap.newKeySet();
     private final Set<UUID> pendingAxeGroundSlam = ConcurrentHashMap.newKeySet();
     private final Set<UUID> pendingBootsGroundSlam = ConcurrentHashMap.newKeySet();
 
-    // 욘두 화살 단일 틱 가드
     private final Map<UUID, Integer> lastYonduToggleTick = new HashMap<>();
     private final Map<UUID, ActiveYonduArrow> activeYonduArrows = new ConcurrentHashMap<>();
 
-    // 불토 10LV 추가 부활 프롬프트
     private final Set<UUID> extraReviveArmed = ConcurrentHashMap.newKeySet();
     private final Map<UUID, UUID> extraRevivePromptTokens = new ConcurrentHashMap<>();
     private final Map<UUID, BukkitTask> extraReviveExpiryTasks = new ConcurrentHashMap<>();
     private final Set<UUID> extraReviveConfirming = ConcurrentHashMap.newKeySet();
 
-    // 방패 1LV 내구도 수리 프롬프트
     private final Map<UUID, UUID> shieldRepairPromptTokens = new ConcurrentHashMap<>();
     private final Map<UUID, BukkitTask> shieldRepairExpiryTasks = new ConcurrentHashMap<>();
     private final Set<UUID> shieldRepairConfirming = ConcurrentHashMap.newKeySet();
 
-    // 엔더 진주 10★ 방어막 (좌클릭할 때까지 유지, 음파 무효화 + 이동 판정 강화)
     private static final double ENDER_PEARL_SHIELD_RADIUS = 2.6;
     private static final double ENDER_PEARL_SONIC_REFLECT_DAMAGE = 12.0;
     private final Set<UUID> enderPearlShieldActive = ConcurrentHashMap.newKeySet();
 
-    // 근두운 (구름 타기 비행 + 낙하 면역)
     private final Set<UUID> nimbusActivePlayers = ConcurrentHashMap.newKeySet();
     private final Set<UUID> nimbusFallImmune = ConcurrentHashMap.newKeySet();
     private final Map<UUID, BukkitTask> nimbusTasks = new ConcurrentHashMap<>();
@@ -324,7 +317,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             tridentFlightHitEntities.keySet().removeIf(uuid -> Bukkit.getEntity(uuid) == null);
         }, 2L, 2L);
 
-        // 1틱마다: 10★ 엔더 진주 방어막 (움직일 때 주변 투사체/엔티티 튕김 & 감속)
+        // 1틱마다: 10★ 엔더 진주 방어막
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             for (UUID ownerId : new ArrayList<>(enderPearlShieldActive)) {
                 Player owner = Bukkit.getPlayer(ownerId);
@@ -366,7 +359,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             }
         }, 1L, 1L);
 
-        // 1초(20틱)마다: 투구 10강 항시 버프/디버프 해제, 갑옷 체력 회복, 초월 흉갑 동기화, 비행/점프 권한 동기화
+        // 1초(20틱)마다: 투구 10강 버프/디버프 해제, 갑옷 체력 회복, 동기화
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             for (Player player : Bukkit.getOnlinePlayers()) {
                 if (player.isDead()) continue;
@@ -596,7 +589,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }
 
         if (args.length == 0) {
-            player.sendMessage(ChatColor.YELLOW + "사용법: /sf give <enchant|enhance|echo> [개수] | /sf max | /sf setstar <0-10> | /sf transcend [설명] | /sf maxtranscend [설명] | /sf npc | /sf remove npc [반경|all] | /sf info");
+            player.sendMessage(ChatColor.YELLOW + "사용법: /sf give <enchant|enhance|echo|book> [개수] | /sf empower | /sf max | /sf setstar <0-10> | /sf transcend [설명] | /sf maxtranscend [설명] | /sf npc | /sf remove npc [반경|all] | /sf info");
             return true;
         }
 
@@ -615,6 +608,24 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             if (item.getType() == Material.TOTEM_OF_UNDYING) {
                 player.sendMessage(ChatColor.GOLD + "부활 스택: " + getTotemCharges(item) + "회");
             }
+            return true;
+        }
+
+        if (args[0].equalsIgnoreCase("empower")) {
+            ItemStack hand = player.getInventory().getItemInMainHand();
+            if (!isConsumableBookTarget(hand)) {
+                player.sendMessage(ChatColor.RED + "손에 각성 가능한 소모품(하얀 양털, 발광 아이템, 엔더 진주, 분광 화살, 네더의 별, 근두운)을 들어주세요.");
+                return true;
+            }
+            if (isConsumableEmpowered(hand)) {
+                player.sendMessage(ChatColor.YELLOW + "이미 각성 효과가 적용된 아이템입니다.");
+                return true;
+            }
+            setConsumableEmpowered(hand, true);
+            player.getInventory().setItemInMainHand(hand);
+            player.updateInventory();
+            player.playSound(player.getLocation(), Sound.BLOCK_ENCHANTMENT_TABLE_USE, 1.0f, 1.35f);
+            player.sendMessage(ChatColor.LIGHT_PURPLE + "[각성] 손에 든 아이템에 마법 각성 효과가 부여되었습니다!");
             return true;
         }
 
@@ -694,13 +705,13 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             ItemStack cloud = createNimbusCloudItem(1);
             player.getInventory().addItem(cloud);
             player.playSound(player.getLocation(), Sound.ENTITY_PHANTOM_FLAP, 1.0f, 1.2f);
-            player.sendMessage(ChatColor.AQUA + "[근두운] 근두운 아이템이 지급되었습니다! 우클릭으로 탑승/해제하세요.");
+            player.sendMessage(ChatColor.AQUA + "[근두운] 다회성 근두운 아이템이 지급되었습니다! 우클릭으로 탑승/회수하세요.");
             return true;
         }
 
         if (args[0].equalsIgnoreCase("npc")) {
             spawnStarforceTrader(player.getLocation());
-            player.sendMessage(ChatColor.GREEN + "스타포스 대장장이 주민을 소환했습니다.");
+            player.sendMessage(ChatColor.GREEN + "스타포스 대장장이 주민을 소환했습니다. (다이아 64개 근두운 판매 포함)");
             return true;
         }
 
@@ -748,7 +759,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             int amount = 1;
             if (args.length >= 3) {
                 try {
-                    amount = Math.max(1, Integer.parseInt(args[2]));
+                    amount = Math.max(1, Math.min(64, Integer.parseInt(args[2])));
                 } catch (NumberFormatException ignored) {}
             }
 
@@ -761,13 +772,16 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             } else if (args[1].equalsIgnoreCase("echo")) {
                 player.getInventory().addItem(createEchoShard(amount));
                 player.sendMessage(ChatColor.AQUA + "초월석 " + amount + "개를 지급했습니다.");
+            } else if (args[1].equalsIgnoreCase("book") || args[1].equalsIgnoreCase("magicbook")) {
+                player.getInventory().addItem(createMagicBookItem(amount));
+                player.sendMessage(ChatColor.LIGHT_PURPLE + "각성 마법서 " + amount + "권을 지급했습니다.");
             } else {
-                player.sendMessage(ChatColor.YELLOW + "사용법: /sf give <enchant|enhance|echo> [개수]");
+                player.sendMessage(ChatColor.YELLOW + "사용법: /sf give <enchant|enhance|echo|book> [개수]");
             }
             return true;
         }
 
-        player.sendMessage(ChatColor.YELLOW + "사용법: /sf give <enchant|enhance|echo> [개수] | /sf max | /sf setstar <0-10> | /sf transcend [설명] | /sf maxtranscend [설명] | /sf npc | /sf remove npc [반경|all] | /sf info");
+        player.sendMessage(ChatColor.YELLOW + "사용법: /sf give <enchant|enhance|echo|book> [개수] | /sf empower | /sf max | /sf setstar <0-10> | /sf transcend [설명] | /sf maxtranscend [설명] | /sf npc | /sf remove npc [반경|all] | /sf info");
         return true;
     }
 
@@ -813,6 +827,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         villager.getPersistentDataContainer().set(traderNpcKey, PersistentDataType.BYTE, (byte) 1);
 
         List<MerchantRecipe> recipes = new ArrayList<>();
+        recipes.add(createRecipe(createNimbusCloudItem(1), new ItemStack(Material.DIAMOND, 64)));
         recipes.add(createRecipe(createScroll("enchant", ChatColor.LIGHT_PURPLE + "마법부여 주문서", "마법부여대를 우클릭해 옵션 재설정", 1), new ItemStack(Material.DIAMOND, 1)));
         recipes.add(createRecipe(createScroll("enchant", ChatColor.LIGHT_PURPLE + "마법부여 주문서", "마법부여대를 우클릭해 옵션 재설정", 1), new ItemStack(Material.IRON_INGOT, 16)));
         recipes.add(createRecipe(createScroll("enhance", ChatColor.GOLD + "강화 주문서", "인챈트된 장비로 모루를 우클릭해 스타포스 강화", 1), new ItemStack(Material.DIAMOND, 5)));
@@ -1090,7 +1105,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
                 if (embedded) {
                     embeddedTicks++;
-                    // 5초(100틱) 경과 시 자동 회수 (단, 대시 대기 중이면 유지)
                     if (embeddedTicks >= 100 && !axeDashPendingRecall.contains(playerId)) {
                         recallVerticalAxe(playerId, true);
                         if (self != null) self.cancel();
@@ -1110,7 +1124,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                     return;
                 }
 
-                // 미착탄 상태: 일정 시간(70틱) 동안 아무 입력 없으면 자동 회수
                 if (tick > 70 && !axeDashPendingRecall.contains(playerId)) {
                     recallVerticalAxe(playerId, true);
                     if (self != null) self.cancel();
@@ -1125,7 +1138,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                     verticalAxeLocations.put(playerId, cur.clone());
                     display.teleport(cur.clone());
                     triggerAxeImpactExplosion(owner, cur);
-                                        return;
+                    return;
                 }
 
                 cur = next;
@@ -1160,7 +1173,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         taskRef.set(task);
         axeDashPendingRecall.remove(playerId);
         activeVerticalAxes.put(playerId, new ActiveVerticalAxe(axeItem, slot, display, task));
-            }
+    }
 
     private void dashTowardThrownAxe(Player player, Location targetLoc) {
         UUID playerId = player.getUniqueId();
@@ -2361,8 +2374,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         player.getWorld().spawnParticle(Particle.CLOUD, player.getLocation(), 12, 0.3, 0.1, 0.3, 0.05);
     }
 
-
-
     @EventHandler
     public void onSpecialDamageImmunity(EntityDamageEvent event) {
         if (!(event.getEntity() instanceof Player player)) return;
@@ -2633,11 +2644,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         UUID playerId = player.getUniqueId();
         int currentTick = Bukkit.getCurrentTick();
         ItemStack handItem = player.getInventory().getItemInMainHand();
-        ItemStack offHandItem = player.getInventory().getItemInOffHand();
         Block block = event.getClickedBlock();
 
         if (event.getHand() != EquipmentSlot.HAND) return;
 
+        // 일반 하얀 양털은 차단하고 전용 PDC 태그(nimbus_cloud_item)가 붙은 근두운만 허용
         if (isNimbusCloudItem(handItem)) {
             event.setCancelled(true);
             event.setUseInteractedBlock(org.bukkit.event.Event.Result.DENY);
@@ -3143,6 +3154,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         return false;
     }
 
+    // 네더의 별, 분광 화살, 엔더 진주는 일반 강화/초월/마법부여 주문서 대상에서 제외
     private boolean isTargetEquipment(Material type) {
         String name = type.name();
         return name.endsWith("_SWORD")
@@ -3159,10 +3171,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 || type == Material.BOW
                 || type == Material.CROSSBOW
                 || type == Material.SHIELD
-                || type == Material.TOTEM_OF_UNDYING
-                || type == Material.SPECTRAL_ARROW
-                || type == Material.ENDER_PEARL
-                || type == Material.NETHER_STAR;
+                || type == Material.TOTEM_OF_UNDYING;
     }
 
     private int getStars(ItemStack item) {
@@ -3220,8 +3229,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }
     }
 
-
-
     private int getEnchantLines(ItemStack item) {
         if (item == null || !item.hasItemMeta()) return 1;
         ItemMeta meta = item.getItemMeta();
@@ -3265,7 +3272,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
         meta.getPersistentDataContainer().set(starKey, PersistentDataType.INTEGER, stars);
         boolean transcended = isTranscended(item);
-        String signature = getTranscendSignature(item);
 
         List<String> lore = meta.hasLore() ? new ArrayList<>(Objects.requireNonNull(meta.getLore())) : new ArrayList<>();
         lore.removeIf(line -> line.startsWith(ChatColor.GOLD + "스타포스:")
@@ -3392,11 +3398,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (!command.getName().equalsIgnoreCase("sf")) return Collections.emptyList();
         if (args.length == 1) {
-            return filterPrefix(List.of("give", "max", "setstar", "transcend", "maxtranscend", "npc", "remove", "info", "revive", "repairshield", "meteor", "nimbus", "cloud"), args[0]);
+            return filterPrefix(List.of("give", "empower", "max", "setstar", "transcend", "maxtranscend", "npc", "remove", "info", "revive", "repairshield", "meteor", "nimbus", "cloud", "guide"), args[0]);
         }
         if (args.length == 2) {
             return switch (args[0].toLowerCase(Locale.ROOT)) {
-                case "give" -> filterPrefix(List.of("enchant", "enhance", "echo"), args[1]);
+                case "give" -> filterPrefix(List.of("enchant", "enhance", "echo", "book", "magicbook"), args[1]);
                 case "setstar" -> filterPrefix(List.of("0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"), args[1]);
                 case "remove" -> filterPrefix(List.of("npc"), args[1]);
                 case "revive", "repairshield" -> filterPrefix(List.of("yes", "no"), args[1]);
@@ -3419,16 +3425,16 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         return result;
     }
 
-    // === 근두운 (Nimbus Cloud) ===
+    // === 근두운 (Nimbus Cloud - 다회성 전용 태그) ===
     private ItemStack createNimbusCloudItem(int amount) {
-        ItemStack item = new ItemStack(Material.WHITE_WOOL, amount);
+        ItemStack item = new ItemStack(Material.WHITE_WOOL, Math.max(1, Math.min(64, amount)));
         ItemMeta meta = item.getItemMeta();
         if (meta != null) {
-            meta.setDisplayName(ChatColor.AQUA + "근두운");
+            meta.setDisplayName(ChatColor.AQUA + "근두운 (다회성)");
             meta.setLore(List.of(
-                    ChatColor.WHITE + "우클릭으로 구름에 탑승하거나 해제합니다.",
-                    ChatColor.GRAY + "탑승 중 자유 비행 · 황금/구름 트레일 · 해제 시 낙하 면역",
-                    ChatColor.YELLOW + "시선을 향한 방향으로 부드럽게 가속합니다."
+                    ChatColor.WHITE + "우클릭으로 구름에 탑승하거나 회수합니다.",
+                    ChatColor.GRAY + "탑승 중 자유 비행 · 구름 트레일 · 해제 시 낙하 면역",
+                    ChatColor.GOLD + "소모되지 않는 전용 근두운 (NPC 다이아 64개)"
             ));
             meta.getPersistentDataContainer().set(nimbusItemKey, PersistentDataType.BYTE, (byte) 1);
             item.setItemMeta(meta);
@@ -3448,7 +3454,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             stopNimbusCloud(id);
             nimbusFallImmune.add(id);
             player.getWorld().playSound(player.getLocation(), Sound.ENTITY_WIND_CHARGE_WIND_BURST, 0.9f, 0.85f);
-            player.sendMessage(ChatColor.GRAY + "[근두운] 구름에서 내렸습니다. (착지 낙하 면역)");
+            player.sendMessage(ChatColor.GRAY + "[근두운] 구름을 회수했습니다. (착지 낙하 면역)");
             return;
         }
 
@@ -3458,13 +3464,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         ItemStack held = player.getInventory().getItemInMainHand();
         if (isNimbusCloudItem(held) && isConsumableEmpowered(held)) {
             empoweredNimbusPlayers.add(id);
-            if (held.getAmount() <= 1) {
-                player.getInventory().setItemInMainHand(new ItemStack(Material.AIR));
-            } else {
-                held.setAmount(held.getAmount() - 1);
-            }
-            player.updateInventory();
         }
+
         nimbusActivePlayers.add(id);
         nimbusFallImmune.add(id);
         player.setAllowFlight(true);
@@ -3473,7 +3474,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         player.setFallDistance(0f);
         player.getWorld().playSound(player.getLocation(), Sound.ENTITY_WIND_CHARGE_WIND_BURST, 1.0f, 1.25f);
         player.getWorld().spawnParticle(Particle.CLOUD, player.getLocation(), 24, 0.65, 0.25, 0.65, 0.06);
-        player.sendMessage(ChatColor.AQUA + "[근두운] 구름에 탑승했습니다! (비행 속도 3배 · 다시 우클릭하면 해제)");
+        player.sendMessage(ChatColor.AQUA + "[근두운] 구름에 탑승했습니다! (다회성 · 다시 우클릭하면 회수)");
 
         BukkitTask old = nimbusTasks.remove(id);
         if (old != null) old.cancel();
@@ -3517,7 +3518,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }
     }
 
-    
     private boolean isStoneType(Material mat) {
         if (mat == null) return false;
         String n = mat.name();
@@ -3544,13 +3544,13 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     }
 
     private ItemStack createMagicBookItem(int amount) {
-        ItemStack book = new ItemStack(Material.ENCHANTED_BOOK, amount);
+        ItemStack book = new ItemStack(Material.ENCHANTED_BOOK, Math.max(1, Math.min(64, amount)));
         ItemMeta meta = book.getItemMeta();
         if (meta != null) {
             meta.setDisplayName(ChatColor.LIGHT_PURPLE + "각성 마법서");
             meta.setLore(List.of(
                     ChatColor.GRAY + "인벤토리에서 대상 소모품 위에 겹쳐 사용합니다.",
-                    ChatColor.AQUA + "대상: 네더의 별 · 발광(유도) 화살 · 근두운 · 엔더 진주 (불토 제외)",
+                    ChatColor.AQUA + "대상: 네더의 별 · 발광 화살 · 엔더 진주 · 하얀/발광 양털 · 근두운",
                     ChatColor.YELLOW + "1개 소모 시 소모품 능력 부여"
             ));
             meta.getPersistentDataContainer().set(magicBookKey, PersistentDataType.BYTE, (byte) 1);
@@ -3571,6 +3571,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         return type == Material.NETHER_STAR
                 || type == Material.SPECTRAL_ARROW
                 || type == Material.ENDER_PEARL
+                || type == Material.WHITE_WOOL
+                || type == Material.GLOW_LICHEN
+                || type == Material.GLOW_INK_SAC
                 || isNimbusCloudItem(item);
     }
 
@@ -3641,12 +3644,10 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             meta.addPage(
                     "§6§l[스타포스 가이드 1/5]\n"
                             + "§0• /sf info : 상태 확인\n"
-                            + "§0• /sf give <enchant|enhance|echo>\n"
+                            + "§0• /sf give <enchant|enhance|echo|book>\n"
+                            + "§0• /sf empower : 소모품 각성\n"
                             + "§0• /sf npc : 대장장이 소환\n"
-                            + "§0• /sf guide : 가이드북 재지급\n"
-                            + "§0• 마법부여대: 옵션 재설정(최대 5줄)\n"
-                            + "§0• 모루: 스타포스 강화(최대 10★)\n"
-                            + "§0• 대장장이 작업대: 초월(5%)",
+                            + "§0• /sf guide : 가이드북 재지급",
                     "§5§l[무기 10★ & 초월 2/5]\n"
                             + "§0• 검: 흡혈 20%(초월 40%) + 24° 초승달 검기\n"
                             + "§0• 도끼: 투척·돌진·강타(초월 낙뢰/폭발)\n"
@@ -3664,9 +3665,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                             + "§0• 엔더진주: 방어막·음파무효화(좌클릭 해제)\n"
                             + "§0• 곡괭이: 3x3 범위 채굴(웅크림 1칸)",
                     "§b§l[소모품·쿨타임 5/5]\n"
-                            + "§0• 네더의 별: 최대 64개 중첩, 우클릭 메테오(쿨타임 1분 유지)\n"
-                            + "§0• 근두운: 비행 3배·낙하 면역\n"
-                            + "§0• 각성 마법서: 돌 채굴 시 1% 드롭, 소모품 위에 겹쳐 각성"
+                            + "§0• 네더의 별: 최대 64개 중첩, 우클릭 메테오(쿨타임 1분)\n"
+                            + "§0• 근두운: NPC 다이아 64개, 다회성·우클릭 회수\n"
+                            + "§0• 각성 마법서: 돌 채굴 1% 드롭, 소모품 각성"
             );
             book.setItemMeta(meta);
         }
@@ -3685,5 +3686,5 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }
         player.sendMessage(ChatColor.AQUA + "[스타포스] 전체 규칙이 담긴 가이드북이 지급되었습니다.");
     }
-
 }
+```[cite: 1]
