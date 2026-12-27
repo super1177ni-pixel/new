@@ -83,7 +83,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabCompleter, Listener {
 
-    private static final int MAX_STARSS = 10;
+    private static final int MAX_STARSSS = 10;
     private static final int MAX_ENCHANT_LINES = 5;
     private static final double LINE_EXPAND_CHANCE = 0.25;
     private static final boolean INCLUDE_CURSED_ENCHANTS = false;
@@ -231,6 +231,10 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private final Map<UUID, BukkitTask> shieldRepairExpiryTasks = new ConcurrentHashMap<>();
     private final Set<UUID> shieldRepairConfirming = ConcurrentHashMap.newKeySet();
 
+    // 엔더 진주 10★ 방어막 (반경 1블록, 소모품, 좌클릭할 때까지 유지)
+    private static final double ENDER_PEARL_SHIELD_RADIUS = 1.65;
+    private final Set<UUID> enderPearlShieldActive = ConcurrentHashMap.newKeySet();
+
     private record ActiveAxeThrow(ItemDisplay display, BukkitTask task, ItemStack snapshot, int slot) {}
     private record ActiveVerticalAxe(ItemStack item, int slot, ItemDisplay display, BukkitTask task) {}
     private record ActiveYonduArrow(ItemStack bow, int slot, ItemDisplay display, BukkitTask task) {}
@@ -304,6 +308,43 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             tridentFlightHitEntities.keySet().removeIf(uuid -> Bukkit.getEntity(uuid) == null);
         }, 2L, 2L);
 
+        // 1틱마다: 10★ 엔더 진주 방어막 (좌클릭할 때까지 근처 모든 엔티티·화살 접근 차단)
+        Bukkit.getScheduler().runTaskTimer(this, () -> {
+            for (UUID ownerId : new ArrayList<>(enderPearlShieldActive)) {
+                Player owner = Bukkit.getPlayer(ownerId);
+                if (owner == null || !owner.isOnline() || owner.isDead()) continue;
+                Location center = owner.getLocation().add(0, 1.0, 0);
+                World world = owner.getWorld();
+
+                // 방어막 링 파티클
+                for (int i = 0; i < 16; i++) {
+                    double angle = (2.0 * Math.PI * i) / 16.0;
+                    Location ring = center.clone().add(Math.cos(angle) * 1.15, 0, Math.sin(angle) * 1.15);
+                    world.spawnParticle(Particle.PORTAL, ring, 1, 0, 0, 0, 0.01);
+                }
+
+                for (Entity entity : world.getNearbyEntities(center, ENDER_PEARL_SHIELD_RADIUS, ENDER_PEARL_SHIELD_RADIUS, ENDER_PEARL_SHIELD_RADIUS)) {
+                    if (entity.getUniqueId().equals(owner.getUniqueId())) continue;
+                    if (entity instanceof ItemDisplay) continue;
+
+                    if (entity instanceof Projectile proj) {
+                        if (owner.equals(proj.getShooter())) continue;
+                        Vector away = proj.getLocation().toVector().subtract(center.toVector());
+                        if (away.lengthSquared() < 1e-4) away = new Vector(0, 0.4, 0);
+                        proj.setVelocity(away.normalize().multiply(1.4));
+                        world.spawnParticle(Particle.ELECTRIC_SPARK, proj.getLocation(), 4, 0.1, 0.1, 0.1, 0.02);
+                        continue;
+                    }
+
+                    Vector push = entity.getLocation().toVector().subtract(center.toVector());
+                    push.setY(Math.max(0.25, push.getY()));
+                    if (push.lengthSquared() > 1e-4) {
+                        entity.setVelocity(push.normalize().multiply(1.35));
+                    }
+                }
+            }
+        }, 1L, 1L);
+
         // 1초(20틱)마다: 투구 10강 항시 버프/디버프 해제, 갑옷 체력 회복, 초월 흉갑 동기화, 비행/점프 권한 동기화
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             for (Player player : Bukkit.getOnlinePlayers()) {
@@ -313,7 +354,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 int helmetStars = (helmet != null && helmet.getType().name().endsWith("_HELMET"))
                         ? getStars(helmet) : 0;
 
-                if (helmetStars >= MAX_STARSS) {
+                if (helmetStars >= MAX_STARSSS) {
                     for (PotionEffectType badEffect : HELMET_BAD_EFFECTS) {
                         if (badEffect != null && player.hasPotionEffect(badEffect)) {
                             player.removePotionEffect(badEffect);
@@ -370,7 +411,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         int helmetStars = (helmet != null && helmet.getType().name().endsWith("_HELMET"))
                 ? getStars(helmet) : 0;
 
-        if (helmetStars >= MAX_STARSS) {
+        if (helmetStars >= MAX_STARSSS) {
             player.addPotionEffect(new PotionEffect(PotionEffectType.NIGHT_VISION, 240, 0, false, false, false));
             helmetEffectsApplied.add(player.getUniqueId());
         } else if (helmetEffectsApplied.remove(player.getUniqueId())) {
@@ -380,7 +421,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
     private void tryTridentEquipBolt(Player player, ItemStack item) {
         if (player == null || item == null || item.getType() != Material.TRIDENT) return;
-        if (getStars(item) < MAX_STARSS) return;
+        if (getStars(item) < MAX_STARSSS) return;
         long now = System.currentTimeMillis();
         long last = lastTridentEquipBoltMs.getOrDefault(player.getUniqueId(), 0L);
         if (now - last < 600L) return;
@@ -396,8 +437,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         ItemStack mainHand = inv.getItemInMainHand();
         ItemStack offHand = inv.getItemInOffHand();
 
-        boolean mainIsMaxTotem = mainHand.getType() == Material.TOTEM_OF_UNDYING && getStars(mainHand) >= MAX_STARSS;
-        boolean offIsMaxTotem = offHand.getType() == Material.TOTEM_OF_UNDYING && getStars(offHand) >= MAX_STARSS;
+        boolean mainIsMaxTotem = mainHand.getType() == Material.TOTEM_OF_UNDYING && getStars(mainHand) >= MAX_STARSSS;
+        boolean offIsMaxTotem = offHand.getType() == Material.TOTEM_OF_UNDYING && getStars(offHand) >= MAX_STARSSS;
         if (!mainIsMaxTotem && !offIsMaxTotem) return;
 
         UUID uuid = player.getUniqueId();
@@ -484,12 +525,12 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         ItemStack offHand = inv.getItemInOffHand();
 
         boolean stackedAny = false;
-        if (mainHand.getType() == Material.TOTEM_OF_UNDYING && getStars(mainHand) >= MAX_STARSS) {
+        if (mainHand.getType() == Material.TOTEM_OF_UNDYING && getStars(mainHand) >= MAX_STARSSS) {
             setTotemCharges(mainHand, getTotemCharges(mainHand) + 1);
             refreshLore(mainHand);
             stackedAny = true;
         }
-        if (offHand.getType() == Material.TOTEM_OF_UNDYING && getStars(offHand) >= MAX_STARSS) {
+        if (offHand.getType() == Material.TOTEM_OF_UNDYING && getStars(offHand) >= MAX_STARSSS) {
             setTotemCharges(offHand, getTotemCharges(offHand) + 1);
             refreshLore(offHand);
             stackedAny = true;
@@ -497,19 +538,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         if (stackedAny) {
             player.sendMessage(ChatColor.GOLD + "[불토 10★] 레벨업 감지: 추가 부활을 사용하려면 사망 시 채팅 [수락/거절]을 선택하세요.");
         }
-        ItemStack shield = getEquippedTenStarShield(player);
-        if (shield != null) {
+        if (getEquippedTenStarShield(player) != null) {
             if (!shieldRepairPromptTokens.containsKey(player.getUniqueId())) {
-                UUID uuid = player.getUniqueId();
-                UUID token = UUID.randomUUID();
-                shieldRepairPromptTokens.put(uuid, token);
-                Component msg = Component.text("[방패 10★] 레벨 " + SHIELD_REPAIR_LEVEL_COST + "을 소모해 내구도를 수리할까요? ", NamedTextColor.GOLD)
-                        .append(Component.text("[수락 (-1 LV)]", NamedTextColor.GREEN, TextDecoration.BOLD)
-                                .clickEvent(ClickEvent.runCommand("/sf repairshield yes")))
-                        .append(Component.text("  "))
-                        .append(Component.text("[거절]", NamedTextColor.RED, TextDecoration.BOLD)
-                                .clickEvent(ClickEvent.runCommand("/sf repairshield no")));
-                player.sendMessage(msg);
+                armShieldRepairPrompt(player);
             }
         }
     }
@@ -542,7 +573,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             ItemStack item = player.getInventory().getItemInMainHand();
             int stars = getStars(item);
             int lines = getEnchantLines(item);
-            player.sendMessage(ChatColor.AQUA + "현재 스타포스: " + "★".repeat(stars) + "☆".repeat(MAX_STARSS - stars) + " (" + stars + "/" + MAX_STARSS + ")");
+            player.sendMessage(ChatColor.AQUA + "현재 스타포스: " + "★".repeat(stars) + "☆".repeat(MAX_STARSSS - stars) + " (" + stars + "/" + MAX_STARSSS + ")");
             player.sendMessage(ChatColor.LIGHT_PURPLE + "현재 인챈트 줄 수: " + lines + "줄 / 최대 " + MAX_ENCHANT_LINES + "줄");
             if (isTranscended(item)) {
                 player.sendMessage(ChatColor.DARK_AQUA + "초월 여부: 초월 완료");
@@ -562,12 +593,12 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 player.sendMessage(ChatColor.RED + "손에 강화 가능한 장비를 들어주세요.");
                 return true;
             }
-            setStarsAndStats(item, MAX_STARSS);
+            setStarsAndStats(item, MAX_STARSSS);
             syncChestplateMaxHealth(player);
             syncJumpFlightPermission(player);
             syncHelmetNightVision(player);
             player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1f, 1.2f);
-            player.sendMessage(ChatColor.GOLD + "손에 든 장비가 " + MAX_STARSS + "★로 설정되었습니다!");
+            player.sendMessage(ChatColor.GOLD + "손에 든 장비가 " + MAX_STARSSS + "★로 설정되었습니다!");
             return true;
         }
 
@@ -584,7 +615,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 player.sendMessage(ChatColor.RED + "0부터 10 사이의 숫자를 입력하세요.");
                 return true;
             }
-            targetStars = Math.max(0, Math.min(MAX_STARSS, targetStars));
+            targetStars = Math.max(0, Math.min(MAX_STARSSS, targetStars));
             setStarsAndStats(item, targetStars);
             syncChestplateMaxHealth(player);
             syncJumpFlightPermission(player);
@@ -606,7 +637,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 player.sendMessage(ChatColor.RED + "손에 강화/초월할 장비를 들어주세요.");
                 return true;
             }
-            setStarsAndStats(item, MAX_STARSS);
+            setStarsAndStats(item, MAX_STARSSS);
             setTranscended(item, true);
             refreshLore(item);
             player.getInventory().setItemInMainHand(item);
@@ -710,6 +741,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         if (isPlainSpear(type)) return "워든 초음파(40, 반경 7.0) 위력 강화";
         if (type == Material.BOW) return "13발 폭발 화살 발사";
         if (type == Material.SPECTRAL_ARROW) return "발광 화살(유도/폭발) 피해·범위 강화";
+        if (type == Material.ENDER_PEARL) return "방어막 반경·밀어내기 강화 (좌클릭 시 해제, 소모품)";
         if (type == Material.SHIELD) return "쿨타임 제거 · 반사 강화 · 수리 확인 질문";
         if (type == Material.TOTEM_OF_UNDYING) return "사망 시 채팅 [수락(-10LV)/거절]으로 추가 부활 선택";
         if (type == Material.NETHER_STAR) return "더 큰 범위 폭발 + 블록 파괴 + 화염 생성 (시전자 무적)";
@@ -782,7 +814,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             player.sendMessage(ChatColor.RED + "초월할 장비를 손에 들어주세요.");
             return;
         }
-        if (getStars(target) < MAX_STARSS) {
+        if (getStars(target) < MAX_STARSSS) {
             player.sendMessage(ChatColor.YELLOW + "10★ 미만 장비에도 초월을 시도합니다.");
         }
         if (isTranscended(target)) {
@@ -1381,7 +1413,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         originalArrow.setVelocity(baseDir.clone().multiply(speed));
 
         boolean transcendedBow = isTranscended(bow);
-        if (stars >= MAX_STARSS || transcendedBow) {
+        if (stars >= MAX_STARSSS || transcendedBow) {
             originalArrow.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
 
             Vector forward = baseDir.clone();
@@ -1524,7 +1556,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         Material type = weapon.getType();
         String name = type.name();
 
-        if (type == Material.TRIDENT && getStars(weapon) >= MAX_STARSS) {
+        if (type == Material.TRIDENT && getStars(weapon) >= MAX_STARSSS) {
             if (event.getEntity() instanceof LivingEntity target) {
                 triggerTridentLightningArea(player, target.getLocation());
             }
@@ -1532,7 +1564,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }
 
         int stars = getStars(weapon);
-        if (stars < MAX_STARSS) return;
+        if (stars < MAX_STARSSS) return;
 
         if (name.endsWith("_SWORD")) {
             double finalDamage = event.getFinalDamage();
@@ -1734,12 +1766,12 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         ItemStack leggings = player.getInventory().getLeggings();
         return leggings != null
                 && leggings.getType().name().endsWith("_LEGGINGS")
-                && getStars(leggings) >= MAX_STARSS;
+                && getStars(leggings) >= MAX_STARSSS;
     }
 
     private boolean hasMaxStarAxeInHand(Player player) {
         ItemStack hand = player.getInventory().getItemInMainHand();
-        return hand.getType().name().endsWith("_AXE") && getStars(hand) >= MAX_STARSS;
+        return hand.getType().name().endsWith("_AXE") && getStars(hand) >= MAX_STARSSS;
     }
 
     private void syncJumpFlightPermission(Player player) {
@@ -1796,10 +1828,10 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         World world = player.getWorld();
 
         ItemStack boots = player.getInventory().getBoots();
-        boolean hasBoots = boots != null && boots.getType().name().endsWith("_BOOTS") && getStars(boots) >= MAX_STARSS;
+        boolean hasBoots = boots != null && boots.getType().name().endsWith("_BOOTS") && getStars(boots) >= MAX_STARSSS;
         boolean transcendedBoots = hasBoots && isTranscended(boots);
         ItemStack hand = player.getInventory().getItemInMainHand();
-        boolean hasAxe = hand.getType().name().endsWith("_AXE") && getStars(hand) >= MAX_STARSS;
+        boolean hasAxe = hand.getType().name().endsWith("_AXE") && getStars(hand) >= MAX_STARSSS;
         if (!hasBoots && !hasAxe) return;
 
         Vector vel = player.getVelocity();
@@ -1841,7 +1873,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 Double recorded = lastFallDistance.remove(pid);
                 if (recorded != null && recorded >= BOOTS_SLAM_MIN_FALL) {
                     ItemStack boots = player.getInventory().getBoots();
-                    if (boots != null && boots.getType().name().endsWith("_BOOTS") && getStars(boots) >= MAX_STARSS) {
+                    if (boots != null && boots.getType().name().endsWith("_BOOTS") && getStars(boots) >= MAX_STARSSS) {
                         triggerBootsSlam(player, player.getLocation());
                     }
                 }
@@ -2056,7 +2088,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 return;
             }
             ItemStack boots = player.getInventory().getBoots();
-            if (boots != null && boots.getType().name().endsWith("_BOOTS") && getStars(boots) >= MAX_STARSS) {
+            if (boots != null && boots.getType().name().endsWith("_BOOTS") && getStars(boots) >= MAX_STARSSS) {
                 double fall = Math.max(player.getFallDistance(), lastFallDistance.getOrDefault(id, 0.0));
                 event.setCancelled(true);
                 if (fall >= BOOTS_SLAM_MIN_FALL) {
@@ -2080,7 +2112,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 return;
             }
             ItemStack helmet = player.getInventory().getHelmet();
-            if (helmet != null && helmet.getType().name().endsWith("_HELMET") && getStars(helmet) >= MAX_STARSS) {
+            if (helmet != null && helmet.getType().name().endsWith("_HELMET") && getStars(helmet) >= MAX_STARSSS) {
                 event.setCancelled(true);
                 if (cause == EntityDamageEvent.DamageCause.FIRE_TICK || cause == EntityDamageEvent.DamageCause.FIRE) {
                     player.setFireTicks(0);
@@ -2093,6 +2125,77 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     public void onShieldDamage(PlayerItemDamageEvent event) {
         if (event.getItem().getType() != Material.SHIELD) return;
         // 막을 때마다 자동으로 묻지 않고, 방패 우클릭 시에만 수리 여부를 질문합니다.
+    }
+
+    private int repairAllInventoryItems(Player player) {
+        int repairedCount = 0;
+        PlayerInventory inv = player.getInventory();
+
+        ItemStack[] storage = inv.getContents();
+        for (int i = 0; i < storage.length; i++) {
+            ItemStack item = storage[i];
+            if (item == null || item.getType().isAir()) continue;
+            ItemMeta meta = item.getItemMeta();
+            if (meta instanceof Damageable dmg && dmg.getDamage() > 0) {
+                dmg.setDamage(0);
+                item.setItemMeta(dmg);
+                repairedCount++;
+            }
+        }
+
+        ItemStack[] armor = inv.getArmorContents();
+        boolean armorChanged = false;
+        for (int i = 0; i < armor.length; i++) {
+            ItemStack item = armor[i];
+            if (item == null || item.getType().isAir()) continue;
+            ItemMeta meta = item.getItemMeta();
+            if (meta instanceof Damageable dmg && dmg.getDamage() > 0) {
+                dmg.setDamage(0);
+                item.setItemMeta(dmg);
+                armorChanged = true;
+                repairedCount++;
+            }
+        }
+        if (armorChanged) {
+            inv.setArmorContents(armor);
+        }
+
+        ItemStack off = inv.getItemInOffHand();
+        if (!off.getType().isAir() && off.getItemMeta() instanceof Damageable dmg && dmg.getDamage() > 0) {
+            dmg.setDamage(0);
+            off.setItemMeta(dmg);
+            repairedCount++;
+        }
+
+        player.updateInventory();
+        return repairedCount;
+    }
+
+    private void armShieldRepairPrompt(Player player) {
+        UUID uuid = player.getUniqueId();
+        BukkitTask prev = shieldRepairExpiryTasks.remove(uuid);
+        if (prev != null) prev.cancel();
+
+        UUID token = UUID.randomUUID();
+        shieldRepairPromptTokens.put(uuid, token);
+
+        Component msg = Component.text("[방패 10★] 레벨 " + SHIELD_REPAIR_LEVEL_COST + "을 소모해 인벤토리 전체 아이템을 수리할까요? ", NamedTextColor.GOLD)
+                .append(Component.text("[수락 (-1 LV)]", NamedTextColor.GREEN, TextDecoration.BOLD)
+                        .clickEvent(ClickEvent.runCommand("/sf repairshield yes")))
+                .append(Component.text("  "))
+                .append(Component.text("[거절]", NamedTextColor.RED, TextDecoration.BOLD)
+                        .clickEvent(ClickEvent.runCommand("/sf repairshield no")));
+        player.sendMessage(msg);
+
+        BukkitTask expiry = Bukkit.getScheduler().runTaskLater(this, () -> {
+            if (!shieldRepairPromptTokens.remove(uuid, token)) return;
+            shieldRepairExpiryTasks.remove(uuid);
+            Player online = Bukkit.getPlayer(uuid);
+            if (online != null && online.isOnline()) {
+                online.sendMessage(Component.text("[방패 10★] 30초가 지나 전체 수리 선택이 만료되었습니다.", NamedTextColor.GRAY));
+            }
+        }, SHIELD_REPAIR_PROMPT_TIMEOUT_TICKS);
+        shieldRepairExpiryTasks.put(uuid, expiry);
     }
 
     private void confirmShieldRepair(Player player, boolean accept) {
@@ -2111,9 +2214,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 player.sendMessage(Component.text("[방패 10★] 내구도 수리를 취소했습니다.", NamedTextColor.GRAY));
                 return;
             }
-            ItemStack shield = getEquippedShield(player);
-            if (shield == null) {
-                player.sendMessage(Component.text("[방패 10★] 방패가 없습니다.", NamedTextColor.YELLOW));
+            if (getEquippedTenStarShield(player) == null) {
+                player.sendMessage(Component.text("[방패 10★] 10★ 방패를 장착/소지하고 있어야 합니다.", NamedTextColor.YELLOW));
                 return;
             }
             if (player.getLevel() < SHIELD_REPAIR_LEVEL_COST) {
@@ -2121,12 +2223,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 return;
             }
             player.setLevel(player.getLevel() - SHIELD_REPAIR_LEVEL_COST);
-            ItemMeta meta = shield.getItemMeta();
-            if (meta instanceof Damageable dmg) {
-                dmg.setDamage(0);
-                shield.setItemMeta(dmg);
-            }
-            player.sendMessage(Component.text("[방패 10★] 레벨 1을 소모해 수리를 완료했습니다!", NamedTextColor.GREEN));
+            int repaired = repairAllInventoryItems(player);
+            player.sendMessage(Component.text("[방패 10★] 레벨 " + SHIELD_REPAIR_LEVEL_COST + "을 소모해 전체 아이템(" + repaired + "개)을 수리했습니다!", NamedTextColor.GREEN));
         } finally {
             shieldRepairConfirming.remove(uuid);
         }
@@ -2140,7 +2238,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
         ItemStack tool = player.getInventory().getItemInMainHand();
         if (!tool.getType().name().endsWith("_PICKAXE")) return;
-        if (getStars(tool) < MAX_STARSS) return;
+        if (getStars(tool) < MAX_STARSSS) return;
 
         Block center = event.getBlock();
         BlockFace face = player.getTargetBlockFace(6);
@@ -2211,16 +2309,37 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     }
 
     @EventHandler
+    public void onLeftClickCancelEnderShield(PlayerInteractEvent event) {
+        Action action = event.getAction();
+        if (action != Action.LEFT_CLICK_AIR && action != Action.LEFT_CLICK_BLOCK) return;
+        Player player = event.getPlayer();
+        if (enderPearlShieldActive.remove(player.getUniqueId())) {
+            player.getWorld().playSound(player.getLocation(), Sound.BLOCK_BEACON_DEACTIVATE, 1.0f, 1.2f);
+            player.sendMessage(ChatColor.GRAY + "[엔더 진주 10★] 좌클릭으로 방어막을 해제했습니다.");
+        }
+    }
+
+    @EventHandler
     public void onBlockInteract(PlayerInteractEvent event) {
         Action action = event.getAction();
         if (action != Action.RIGHT_CLICK_BLOCK && action != Action.RIGHT_CLICK_AIR) return;
-        if (event.getHand() != EquipmentSlot.HAND) return;
 
         Player player = event.getPlayer();
         UUID playerId = player.getUniqueId();
         int currentTick = Bukkit.getCurrentTick();
         ItemStack handItem = player.getInventory().getItemInMainHand();
+        ItemStack offHandItem = player.getInventory().getItemInOffHand();
         Block block = event.getClickedBlock();
+
+        if (event.getHand() == EquipmentSlot.OFF_HAND) {
+            if (offHandItem.getType() == Material.SHIELD && getStars(offHandItem) >= MAX_STARSSS) {
+                if (!shieldRepairPromptTokens.containsKey(playerId)) {
+                    armShieldRepairPrompt(player);
+                }
+            }
+            return;
+        }
+        if (event.getHand() != EquipmentSlot.HAND) return;
 
         if (block != null && isTargetEquipment(handItem.getType())) {
             Material blockType = block.getType();
@@ -2246,11 +2365,35 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }
 
         // 0) 불토(토템) / 방패 우클릭 시 레벨 소모 확인 질문
-        if (handItem.getType() == Material.TOTEM_OF_UNDYING && getStars(handItem) >= MAX_STARSS) {
+        if (handItem.getType() == Material.TOTEM_OF_UNDYING && getStars(handItem) >= MAX_STARSSS) {
             event.setCancelled(true);
             if (!extraRevivePromptTokens.containsKey(playerId)) {
                 armExtraRevivePrompt(player);
             }
+            return;
+        }
+        if (handItem.getType() == Material.SHIELD && getStars(handItem) >= MAX_STARSSS) {
+            if (!shieldRepairPromptTokens.containsKey(playerId)) {
+                armShieldRepairPrompt(player);
+            }
+            return;
+        }
+
+        // 0-0) 엔더 진주 10★ 우클릭: 소모품으로 10초간 주변 1블록 방어막 전개
+        if (handItem.getType() == Material.ENDER_PEARL && getStars(handItem) >= MAX_STARSSS) {
+            event.setCancelled(true);
+            int amount = handItem.getAmount();
+            if (amount <= 1) {
+                player.getInventory().setItemInMainHand(new ItemStack(Material.AIR));
+            } else {
+                handItem.setAmount(amount - 1);
+            }
+            player.updateInventory();
+
+            enderPearlShieldActive.add(playerId);
+            player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 1.2f, 1.3f);
+            player.getWorld().playSound(player.getLocation(), Sound.BLOCK_BEACON_ACTIVATE, 1.0f, 1.4f);
+            player.sendMessage(ChatColor.DARK_PURPLE + "[엔더 진주 10★] 소모되어 좌클릭할 때까지 주변 1블록 방어막이 유지됩니다!");
             return;
         }
 
@@ -2316,7 +2459,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }
 
         // 3) 초월 검 우클릭: 24° 부채꼴 초승달 검기 발사
-        if (handItem.getType().name().endsWith("_SWORD") && getStars(handItem) >= MAX_STARSS && isTranscended(handItem)) {
+        if (handItem.getType().name().endsWith("_SWORD") && getStars(handItem) >= MAX_STARSSS && isTranscended(handItem)) {
             long now = System.currentTimeMillis();
             long last = lastSwordWaveTimeMs.getOrDefault(playerId, 0L);
             if (now - last >= SWORD_WAVE_COOLDOWN_MS) {
@@ -2328,7 +2471,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
         // 4) 도끼 10★: Shift+우클릭은 세로 회전축 투척, 일반 우클릭은 불꽃 부메랑
         clearStaleAxeLocks(playerId);
-        if (handItem.getType().name().endsWith("_AXE") && getStars(handItem) >= MAX_STARSS) {
+        if (handItem.getType().name().endsWith("_AXE") && getStars(handItem) >= MAX_STARSSS) {
             if (player.isSneaking()) {
                 if (true) {
                     event.setCancelled(true);
@@ -2348,7 +2491,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             }
         }
 
-        if (handItem.getType() == Material.TRIDENT && getStars(handItem) >= MAX_STARSS) {
+        if (handItem.getType() == Material.TRIDENT && getStars(handItem) >= MAX_STARSSS) {
             long now = System.currentTimeMillis();
             long last = lastTridentLightningTimeMs.getOrDefault(playerId, 0L);
             if (now - last < TRIDENT_RIGHT_CLICK_COOLDOWN_MS) return;
@@ -2367,7 +2510,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             return;
         }
 
-        if (isPlainSpear(handItem.getType()) && getStars(handItem) >= MAX_STARSS) {
+        if (isPlainSpear(handItem.getType()) && getStars(handItem) >= MAX_STARSSS) {
             long now = System.currentTimeMillis();
             long last = lastSpearSonicTimeMs.getOrDefault(playerId, 0L);
             if (now - last < SPEAR_RIGHT_CLICK_COOLDOWN_MS) return;
@@ -2439,8 +2582,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         if (meta != null) {
             meta.setDisplayName(ChatColor.GOLD + "스타포스 강화 실행 (주문서 1장 소모)");
             List<String> lore = new ArrayList<>();
-            lore.add(ChatColor.YELLOW + "현재 성급: " + "★".repeat(stars) + "☆".repeat(MAX_STARSS - stars) + " (" + stars + "/" + MAX_STARSS + ")");
-            if (stars >= MAX_STARSS) {
+            lore.add(ChatColor.YELLOW + "현재 성급: " + "★".repeat(stars) + "☆".repeat(MAX_STARSSS - stars) + " (" + stars + "/" + MAX_STARSSS + ")");
+            if (stars >= MAX_STARSSS) {
                 lore.add(ChatColor.GOLD + "이미 최대 성급입니다!");
             } else {
                 double[] rate = getRateForItem(handItem.getType(), stars);
@@ -2599,8 +2742,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
     private boolean handleEnhance(Player player, ItemStack item) {
         int currentStars = getStars(item);
-        if (currentStars >= MAX_STARSS) {
-            player.sendMessage(ChatColor.GOLD + "이미 최대 성급(" + MAX_STARSS + "★)입니다.");
+        if (currentStars >= MAX_STARSSS) {
+            player.sendMessage(ChatColor.GOLD + "이미 최대 성급(" + MAX_STARSSS + "★)입니다.");
             return false;
         }
 
@@ -2676,6 +2819,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 || type == Material.SHIELD
                 || type == Material.TOTEM_OF_UNDYING
                 || type == Material.SPECTRAL_ARROW
+                || type == Material.ENDER_PEARL
                 || type == Material.NETHER_STAR;
     }
 
@@ -2718,7 +2862,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
     private ItemStack getEquippedTenStarShield(Player player) {
         ItemStack shield = getEquippedShield(player);
-        return (shield != null && getStars(shield) >= MAX_STARSS) ? shield : null;
+        return (shield != null && getStars(shield) >= MAX_STARSSS) ? shield : null;
     }
 
     private int getEnchantLines(ItemStack item) {
@@ -2773,7 +2917,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 || line.startsWith(ChatColor.LIGHT_PURPLE + "초월:")
                 || line.startsWith(ChatColor.LIGHT_PURPLE + "초월 효과:"));
 
-        lore.add(0, ChatColor.GOLD + "스타포스: " + "★".repeat(stars) + "☆".repeat(MAX_STARSS - stars));
+        lore.add(0, ChatColor.GOLD + "스타포스: " + "★".repeat(stars) + "☆".repeat(MAX_STARSSS - stars));
 
         Material type = item.getType();
         String name = type.name();
@@ -2784,73 +2928,76 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         if (name.endsWith("_SWORD")) {
             addBonus(meta, "attack_speed", stars * 0.20, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "attack_damage", stars * 2.2 + (transcended ? 10.0 : 0.0), AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
-            if (stars >= MAX_STARSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 공격 시 피해의 20% 흡혈");
+            if (stars >= MAX_STARSSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 공격 시 피해의 20% 흡혈");
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: 40% 흡혈 + 24° 초승달 검기(타격/우클릭)");
         } else if (name.endsWith("_AXE")) {
             addBonus(meta, "attack_damage", stars * 2.2 + (transcended ? 10.0 : 0.0), AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "mining_efficiency", stars * 1.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "entity_interaction_range", stars * 0.65 + (transcended ? 4.5 : 0.0), AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
-            if (stars >= MAX_STARSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 크리에이티브 비행 · 불꽃 부메랑 · Shift+투척 대시 · 화염 내리찍기(48)");
+            if (stars >= MAX_STARSSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 크리에이티브 비행 · 불꽃 부메랑 · Shift+투척 대시 · 화염 내리찍기(48)");
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: 투척 시 번개 낙뢰 추가 · 폭발 범위/피해 강화");
         } else if (name.equals("MACE")) {
             addBonus(meta, "attack_damage", stars * 2.2 + (transcended ? 10.0 : 0.0), AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "attack_speed", stars * 0.12, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
-            if (stars >= MAX_STARSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 철퇴 스타포스 강화 보너스 극대화");
+            if (stars >= MAX_STARSSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 철퇴 스타포스 강화 보너스 극대화");
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: " + getTranscendDescription(type));
         } else if (isSpear(type)) {
             addBonus(meta, "attack_damage", stars * 2.2 + (transcended ? 10.0 : 0.0), AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "attack_speed", stars * 0.20, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
-            if (type == Material.TRIDENT && stars >= MAX_STARSS) {
+            if (type == Material.TRIDENT && stars >= MAX_STARSSS) {
                 tenStarLines.add(ChatColor.AQUA + "10강 효과: 번개(30, 반경 7.5) · 궤적 감전(16) · 투척/귀환 낙뢰");
-            } else if (stars >= MAX_STARSS) {
+            } else if (stars >= MAX_STARSSS) {
                 tenStarLines.add(ChatColor.AQUA + "10강 효과: 워든 초음파(40, 반경 7.0, 쿨 0.75s)");
             }
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: " + getTranscendDescription(type));
         } else if (type == Material.BOW) {
-            if (stars >= MAX_STARSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 3x3 폭발 화살(9발)");
+            if (stars >= MAX_STARSSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 3x3 폭발 화살(9발)");
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: 13발 폭발 화살 발사");
         } else if (type == Material.SPECTRAL_ARROW) {
             if (stars > 0) tenStarLines.add(ChatColor.AQUA + "분광화살 강화 +" + stars + " (호밍/폭발 배율 상승)");
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: 초월 분광화살(9발 유도/폭발)");
         } else if (type == Material.SHIELD) {
-            if (stars >= MAX_STARSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 쿨타임 제거 · 80% 반사 · 우클릭 수리 질문");
+            if (stars >= MAX_STARSSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 쿨타임 제거 · 80% 반사 · 우클릭 수리 질문");
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: " + getTranscendDescription(type));
         } else if (type == Material.TOTEM_OF_UNDYING) {
-            if (stars >= MAX_STARSS) {
+            if (stars >= MAX_STARSSS) {
                 int charges = meta.getPersistentDataContainer().getOrDefault(totemChargesKey, PersistentDataType.INTEGER, 0);
                 tenStarLines.add(ChatColor.AQUA + "10강 효과: 사망 시 채팅 [수락(-10LV)/거절] 추가 부활 (스택 " + charges + ")");
             }
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: " + getTranscendDescription(type));
+        } else if (type == Material.ENDER_PEARL) {
+            if (stars >= MAX_STARSSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 우클릭 시 소모·좌클릭할 때까지 1블록 방어막(엔티티/화살 차단)");
+            if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: " + getTranscendDescription(type));
         } else if (type == Material.NETHER_STAR) {
-            if (stars >= MAX_STARSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 우클릭 시 지정 위치 메테오 낙하 (쿨타임 1분)");
+            if (stars >= MAX_STARSSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 우클릭 시 지정 위치 메테오 낙하 (쿨타임 1분)");
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: 메테오 낙하 위력 강화");
         } else if (name.endsWith("_PICKAXE")) {
             addBonus(meta, "mining_efficiency", stars * 2.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "attack_damage", stars * 2.2 + (transcended ? 10.0 : 0.0), AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
-            if (stars >= MAX_STARSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 3x3 범위 채굴 (웅크리면 1칸)");
+            if (stars >= MAX_STARSSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 3x3 범위 채굴 (웅크리면 1칸)");
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: " + getTranscendDescription(type));
         } else if (name.endsWith("_HELMET")) {
             addBonus(meta, "armor", stars * 2.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.HEAD, stars);
             addBonus(meta, "armor_toughness", stars * 1.2, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.HEAD, stars);
-            if (stars >= MAX_STARSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 항시 각성 시야 · 심해 호흡 · 만복 · 정화");
+            if (stars >= MAX_STARSSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 항시 각성 시야 · 심해 호흡 · 만복 · 정화");
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: " + getTranscendDescription(type));
         } else if (name.endsWith("_CHESTPLATE")) {
             addBonus(meta, "armor", stars * 2.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.CHEST, stars);
             addBonus(meta, "max_health", stars * 4.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.CHEST, stars);
             addBonus(meta, "armor_toughness", stars * 1.0, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.CHEST, stars);
-            if (stars >= MAX_STARSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 체력 자동 회복 강화");
+            if (stars >= MAX_STARSSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 체력 자동 회복 강화");
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: 최대 체력 100 (하트 50개)");
         } else if (name.endsWith("_LEGGINGS")) {
             addBonus(meta, "armor", stars * 2.2 + (transcended ? 6.0 : 0.0), AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.LEGS, stars);
             addBonus(meta, "knockback_resistance", Math.min(0.9, stars * 0.12 + (transcended ? 0.35 : 0.0)), AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.LEGS, stars);
             addBonus(meta, "jump_strength", stars * 0.05, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.LEGS, stars);
-            if (stars >= MAX_STARSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 공중 도약");
+            if (stars >= MAX_STARSSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 공중 도약");
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: 공중 도약 강화 · 방어/넉백 추가 상승");
         } else if (name.endsWith("_BOOTS")) {
             addBonus(meta, "armor", stars * 1.8, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.FEET, stars);
             addBonus(meta, "movement_speed", stars * 0.07 + (transcended ? 0.18 : 0.0), AttributeModifier.Operation.ADD_SCALAR, EquipmentSlotGroup.FEET, stars);
             addBonus(meta, "safe_fall_distance", stars * 1.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.FEET, stars);
-            if (stars >= MAX_STARSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 낙하 면역 · Shift 내리찍기 · 5칸 번개 충격파");
+            if (stars >= MAX_STARSSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 낙하 면역 · Shift 내리찍기 · 5칸 번개 충격파");
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: 초월 질주 · 광역 번개 충격파 강화");
         }
 
@@ -2933,11 +3080,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     }
 
     private double getSpearTranscendRadius(int star) {
-        return getStarTierRadius(Math.min(MAX_STARS, Math.max(10, star)));
+        return getStarTierRadius(Math.min(MAX_STARSS, Math.max(10, star)));
     }
 
     private double getSpearTranscendDamageMultiplier(int star) {
-        return getStarTierMultiplier(Math.min(MAX_STARS, Math.max(10, star)));
+        return getStarTierMultiplier(Math.min(MAX_STARSS, Math.max(10, star)));
     }
 
     private double getStarTierRadius(int star) {
@@ -2959,4 +3106,5 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             }
         }
     }
+}
 }
