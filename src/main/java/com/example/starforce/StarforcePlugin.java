@@ -1362,7 +1362,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
         int stars = getStars(bow);
         if (stars <= 0) return;
-        Projectile proj = event.getProjectile();
+        Entity projEntity = event.getProjectile();
+        if (!(projEntity instanceof Projectile proj)) return;
         Arrow originalArrow;
         if (proj instanceof Arrow arr) {
             originalArrow = arr;
