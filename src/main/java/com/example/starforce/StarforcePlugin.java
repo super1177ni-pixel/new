@@ -1741,6 +1741,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     @EventHandler
     public void onPlayerJoin(PlayerJoinEvent event) {
         Player p = event.getPlayer();
+        for (ItemStack item : p.getInventory().getContents()) {
+            if (item != null && isTargetEquipment(item.getType()) && getStars(item) > 0) {
+                refreshLore(item);
+            }
+        }
         syncChestplateMaxHealth(p);
         syncJumpFlightPermission(p);
         syncHelmetNightVision(p);
@@ -1807,6 +1812,50 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             }
         }
         syncJumpFlightPermission(player);
+    }
+
+    private void launchScaledMeteor(Player caster, Location target, int stars, boolean transcended) {
+        World world = target.getWorld();
+        if (world == null) return;
+
+        float yield = transcended ? 14.0f : Math.max(2.5f, 1.5f + stars * 0.55f);
+        double radius = transcended ? 20.0 : Math.max(5.0, 4.0 + stars * 0.8);
+        double damage = transcended ? 110.0 : Math.max(16.0, 10.0 + stars * 4.5);
+        int particles = transcended ? 240 : Math.max(40, 25 + stars * 10);
+
+        Location spawn = target.clone().add(0, transcended ? 46.0 : 32.0, 0);
+        org.bukkit.entity.LargeFireball meteor = world.spawn(spawn, org.bukkit.entity.LargeFireball.class, fb -> {
+            fb.setShooter(caster);
+            fb.setDirection(new Vector(0, transcended ? -2.0 : -1.5, 0));
+            fb.setVelocity(new Vector(0, transcended ? -2.0 : -1.5, 0));
+            fb.setYield(yield);
+            fb.setIsIncendiary(true);
+        });
+        world.playSound(spawn, Sound.ENTITY_ENDER_DRAGON_GROWL, transcended ? 2.0f : 1.1f, transcended ? 0.45f : 0.85f);
+
+        Bukkit.getScheduler().runTaskTimer(this, task -> {
+            if (meteor.isDead() || !meteor.isValid()) {
+                world.spawnParticle(Particle.EXPLOSION_EMITTER, target, transcended ? 10 : 2, transcended ? 4.0 : 1.0, 1.2, transcended ? 4.0 : 1.0, 0.15);
+                world.spawnParticle(Particle.FLAME, target, particles, transcended ? 8.0 : 2.0, 2.0, transcended ? 8.0 : 2.0, 0.25);
+                world.playSound(target, Sound.ENTITY_GENERIC_EXPLODE, transcended ? 2.4f : 1.2f, transcended ? 0.45f : 0.9f);
+                netherStarBlastImmune.add(caster.getUniqueId());
+                try {
+                    for (Entity e : world.getNearbyEntities(target, radius, radius, radius)) {
+                        if (e instanceof LivingEntity living && !living.getUniqueId().equals(caster.getUniqueId())) {
+                            living.damage(damage, caster);
+                            living.setFireTicks(transcended ? 240 : 80);
+                        }
+                    }
+                } finally {
+                    Bukkit.getScheduler().runTaskLater(this, () -> netherStarBlastImmune.remove(caster.getUniqueId()), 40L);
+                }
+                task.cancel();
+                return;
+            }
+            Location cur = meteor.getLocation();
+            world.spawnParticle(Particle.FLAME, cur, transcended ? 38 : 8, transcended ? 1.8 : 0.4, 1.8, transcended ? 1.8 : 0.4, 0.08);
+            world.spawnParticle(Particle.LARGE_SMOKE, cur, transcended ? 20 : 4, transcended ? 1.4 : 0.3, 1.4, transcended ? 1.4 : 0.3, 0.04);
+        }, 1L, 1L);
     }
 
     private void launchMeteor(Player caster, Location target) {
@@ -2144,19 +2193,26 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             }
             return;
         }
-        // 0-1) 네더의 별 10★ / 초월 우클릭 시 메테오 낙하 (기존 대폭발 기능 제거)
-        if (handItem.getType() == Material.NETHER_STAR && getStars(handItem) >= MAX_STARS) {
+        // 0-1) 네더의 별 우클릭 시 시선 기준 약간 뒤쪽으로 메테오 낙하 (1★ 소형 ~ 초월 초대형)
+        if (handItem.getType() == Material.NETHER_STAR && getStars(handItem) >= 1) {
             event.setCancelled(true);
+            Vector look = player.getEyeLocation().getDirection().normalize();
             RayTraceResult hit = player.getWorld().rayTraceBlocks(
                     player.getEyeLocation(),
-                    player.getEyeLocation().getDirection(),
+                    look,
                     80.0
             );
-            Location target = (hit != null)
+            Location baseTarget = (hit != null)
                     ? hit.getHitPosition().toLocation(player.getWorld())
-                    : player.getLocation().add(player.getLocation().getDirection().normalize().multiply(20.0));
-            launchMeteor(player, target);
-            player.sendMessage(ChatColor.GOLD + "[별 10★] 지정 위치로 메테오가 낙하합니다!");
+                    : player.getLocation().add(look.clone().multiply(20.0));
+            Vector backOffset = new Vector(-look.getX(), 0, -look.getZ());
+            if (backOffset.lengthSquared() > 1e-4) {
+                baseTarget.add(backOffset.normalize().multiply(3.5));
+            }
+            int stars = getStars(handItem);
+            boolean transcended = isTranscended(handItem);
+            launchScaledMeteor(player, baseTarget, stars, transcended);
+            player.sendMessage(ChatColor.GOLD + (transcended ? "[초월 별] 초대형 메테오 낙하!" : "[별 " + stars + "★] 메테오 낙하!"));
             return;
         }
 
@@ -2172,10 +2228,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }
         if (handItem.getType() == Material.SPECTRAL_ARROW || (handItem.getType() == Material.BOW && player.isSneaking())) {
             if (lastYonduTick == null || lastYonduTick != currentTick) {
-                if (!consumeOneSpectralArrow(player)) {
-                    player.sendMessage(ChatColor.RED + "분광 화살이 부족합니다!");
-                    return;
-                }
+                consumeOneSpectralArrow(player);
                 event.setCancelled(true);
                 lastYonduToggleTick.put(playerId, currentTick);
                 launchYonduArrow(player, handItem, player.getInventory().getHeldItemSlot());
@@ -2208,7 +2261,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         clearStaleAxeLocks(playerId);
         if (handItem.getType().name().endsWith("_AXE") && getStars(handItem) >= MAX_STARS) {
             if (player.isSneaking()) {
-                if (!activeVerticalAxes.containsKey(playerId) && !activeAxeThrows.containsKey(playerId)) {
+                if (true) {
                     event.setCancelled(true);
                     launchVerticalAxe(player, handItem, player.getInventory().getHeldItemSlot());
                 }
