@@ -52,6 +52,7 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerLevelChangeEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerRiptideEvent;
 import org.bukkit.event.player.PlayerToggleFlightEvent;
 import org.bukkit.event.player.PlayerToggleSneakEvent;
 import org.bukkit.inventory.EquipmentSlot;
@@ -90,16 +91,17 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final double TRANSCEND_SUCCESS_RATE = 0.05;
     private static final double CHESTPLATE_TRANSCEND_MAX_HP = 100.0;
 
-    // 창(7.0 반경 / 40 피해)
+    // 창(7.0 반경 / 40 피해) & 삼지창 밸런스 하향 + 토르 급류 대시
     private static final double SPEAR_SONIC_RADIUS = 7.0;
     private static final double SPEAR_SONIC_DAMAGE = 40.0;
-    private static final double TRIDENT_LIGHTNING_DAMAGE = 30.0;
+    private static final double TRIDENT_LIGHTNING_DAMAGE = 18.0;
     private static final double TRIDENT_LIGHTNING_RADIUS = 7.5;
     private static final double TRIDENT_FLIGHT_RADIUS = 1.6;
-    private static final double TRIDENT_FLIGHT_DAMAGE = 16.0;
+    private static final double TRIDENT_FLIGHT_DAMAGE = 9.0;
     private static final double SPEAR_SUCCESS_MULTIPLIER = 0.65;
     private static final long SPEAR_RIGHT_CLICK_COOLDOWN_MS = 750L;
     private static final long TRIDENT_RIGHT_CLICK_COOLDOWN_MS = 750L;
+    private static final long TRIDENT_RIPTIDE_DASH_COOLDOWN_MS = 900L;
 
     // 도끼 10강 부메랑 + 화염 + 착탄 폭발 + 세로 회전축 투척/대시 + 내려찍기
     private static final long AXE_BOOMERANG_COOLDOWN_MS = 1300L;
@@ -119,12 +121,12 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final double BOOTS_SLAM_DAMAGE = 26.0;
     private static final long BOOTS_SLAM_COOLDOWN_MS = 600L;
 
-    // 활 & 폭발 밸런스 상수 + 욘두 화살
-    private static final double BOW_DAMAGE_PER_STAR = 2.5;
-    private static final double BOW_MIN_BASE_DAMAGE = 10.0;
-    private static final float BOW_EXPLOSION_POWER = 3.8f;
-    private static final double BOW_EXPLOSION_RADIUS = 5.5;
-    private static final double BOW_EXPLOSION_EXTRA_DAMAGE = 22.0;
+    // 활 & 폭발 밸런스 (범위·물량 확장 + 데미지 하향) + 욘두 화살
+    private static final double BOW_DAMAGE_PER_STAR = 1.4;
+    private static final double BOW_MIN_BASE_DAMAGE = 6.0;
+    private static final float BOW_EXPLOSION_POWER = 2.6f;
+    private static final double BOW_EXPLOSION_RADIUS = 8.5;
+    private static final double BOW_EXPLOSION_EXTRA_DAMAGE = 11.0;
     private static final int YONDU_MAX_TICKS = 1200;
     private static final String YONDU_SOUND_KEY = "starforce:yondu_whistle";
     private static final double NETHER_STAR_DAMAGE = 60.0;
@@ -185,6 +187,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private final Map<UUID, Long> lastSwordWaveTimeMs = new HashMap<>();
     private final Map<UUID, Long> lastSpearSonicTimeMs = new HashMap<>();
     private final Map<UUID, Long> lastTridentLightningTimeMs = new HashMap<>();
+    private final Map<UUID, Long> lastTridentRiptideDashMs = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastTridentEquipBoltMs = new HashMap<>();
     private final Map<UUID, Long> lastAxeThrowTimeMs = new HashMap<>();
     private final Map<UUID, Long> lastBootsSlamTimeMs = new HashMap<>();
@@ -223,8 +226,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private final Map<UUID, BukkitTask> shieldRepairExpiryTasks = new ConcurrentHashMap<>();
     private final Set<UUID> shieldRepairConfirming = ConcurrentHashMap.newKeySet();
 
-    // 엔더 진주 10★ 방어막 (좌클릭할 때까지 유지)
-    private static final double ENDER_PEARL_SHIELD_RADIUS = 1.65;
+    // 엔더 진주 10★ 방어막 (좌클릭할 때까지 유지, 음파 무효화 + 이동 판정 강화)
+    private static final double ENDER_PEARL_SHIELD_RADIUS = 2.6;
+    private static final double ENDER_PEARL_SONIC_REFLECT_DAMAGE = 12.0;
     private final Set<UUID> enderPearlShieldActive = ConcurrentHashMap.newKeySet();
 
     private record ActiveAxeThrow(ItemDisplay display, BukkitTask task, ItemStack snapshot, int slot) {}
@@ -265,7 +269,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             syncHelmetNightVision(p);
         });
 
-        // 2틱마다: 공중 삼지창 궤적 이펙트 & 스침 감전(16.0)
+        // 2틱마다: 공중 삼지창 궤적 이펙트 & 스침 감전
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             for (World world : Bukkit.getWorlds()) {
                 for (Trident trident : world.getEntitiesByClass(Trident.class)) {
@@ -300,7 +304,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             tridentFlightHitEntities.keySet().removeIf(uuid -> Bukkit.getEntity(uuid) == null);
         }, 2L, 2L);
 
-        // 1틱마다: 10★ 엔더 진주 방어막
+        // 1틱마다: 10★ 엔더 진주 방어막 (움직일 때 주변 투사체/엔티티 튕김 & 감속)
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             for (UUID ownerId : new ArrayList<>(enderPearlShieldActive)) {
                 Player owner = Bukkit.getPlayer(ownerId);
@@ -310,7 +314,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
                 for (int i = 0; i < 16; i++) {
                     double angle = (2.0 * Math.PI * i) / 16.0;
-                    Location ring = center.clone().add(Math.cos(angle) * 1.15, 0, Math.sin(angle) * 1.15);
+                    Location ring = center.clone().add(Math.cos(angle) * 1.45, 0, Math.sin(angle) * 1.45);
                     world.spawnParticle(Particle.PORTAL, ring, 1, 0, 0, 0, 0.01);
                 }
 
@@ -321,16 +325,22 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                     if (entity instanceof Projectile proj) {
                         if (owner.equals(proj.getShooter())) continue;
                         Vector away = proj.getLocation().toVector().subtract(center.toVector());
-                        if (away.lengthSquared() < 1e-4) away = new Vector(0, 0.4, 0);
-                        proj.setVelocity(away.normalize().multiply(1.4));
-                        world.spawnParticle(Particle.ELECTRIC_SPARK, proj.getLocation(), 4, 0.1, 0.1, 0.1, 0.02);
+                        if (away.lengthSquared() < 1e-4) away = owner.getLocation().getDirection().multiply(-1);
+                        proj.setVelocity(away.normalize().multiply(1.85));
+                        if (proj.getShooter() instanceof LivingEntity shooter && !shooter.getUniqueId().equals(ownerId)) {
+                            shooter.damage(4.0, owner);
+                        }
+                        world.spawnParticle(Particle.ELECTRIC_SPARK, proj.getLocation(), 6, 0.15, 0.15, 0.15, 0.04);
                         continue;
                     }
 
                     Vector push = entity.getLocation().toVector().subtract(center.toVector());
-                    push.setY(Math.max(0.25, push.getY()));
+                    push.setY(Math.max(0.35, push.getY()));
                     if (push.lengthSquared() > 1e-4) {
-                        entity.setVelocity(push.normalize().multiply(1.35));
+                        entity.setVelocity(push.normalize().multiply(1.75));
+                    }
+                    if (entity instanceof LivingEntity living) {
+                        living.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 20, 1, false, false, false));
                     }
                 }
             }
@@ -730,11 +740,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         if (name.endsWith("_SWORD")) return "흡혈량 40% 상승 + 24° 초승달 검기(타격/우클릭)";
         if (name.endsWith("_AXE")) return "투척 번개 낙뢰 + 화염 내리찍기/폭발 강화";
         if (name.equals("MACE")) return "철퇴 공격력·공격속도 대폭 강화";
-        if (type == Material.TRIDENT) return "번개(30) · 궤적 감전(16) · 투척/귀환 낙뢰 강화";
+        if (type == Material.TRIDENT) return "번개(18) · 궤적 감전(9) · 토르 급류 대시 강화";
         if (isPlainSpear(type)) return "워든 초음파(40, 반경 7.0) 위력 강화";
-        if (type == Material.BOW) return "13발 폭발 화살 발사";
+        if (type == Material.BOW) return "25발 격자 폭발 화살 발사";
         if (type == Material.SPECTRAL_ARROW) return "발광 화살(유도/폭발) 피해·범위 강화";
-        if (type == Material.ENDER_PEARL) return "방어막 반경·밀어내기 강화 (좌클릭 시 해제, 소모품)";
+        if (type == Material.ENDER_PEARL) return "방어막 반경·밀어내기 강화 + 음파 무효화 (좌클릭 시 해제, 소모품)";
         if (type == Material.SHIELD) return "쿨타임 제거 · 반사 강화 · 수리 확인 질문";
         if (type == Material.TOTEM_OF_UNDYING) return "사망 시 채팅 [수락(-10LV)/거절]으로 추가 부활 선택";
         if (type == Material.NETHER_STAR) return "더 큰 범위 폭발 + 블록 파괴 + 화염 생성 (시전자 무적)";
@@ -1243,7 +1253,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         int spectralStars = getStars(spectralStack);
         boolean spectralTranscended = isTranscended(spectralStack);
         boolean bowTranscended = isTranscended(bow);
-        double yonduDamage = 18.0 + spectralStars * 2.5 + (spectralTranscended ? 12.0 : 0.0) + (bowTranscended ? 10.0 : 0.0);
+        double yonduDamage = 12.0 + spectralStars * 1.8 + (spectralTranscended ? 8.0 : 0.0) + (bowTranscended ? 6.0 : 0.0);
 
         ItemStack displayItem = (spectralStack != null) ? spectralStack.clone() : new ItemStack(Material.SPECTRAL_ARROW);
         displayItem.setAmount(1);
@@ -1354,6 +1364,103 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }
     }
 
+    private void launchThorRiptideDash(Player player, ItemStack trident) {
+        UUID playerId = player.getUniqueId();
+        long now = System.currentTimeMillis();
+        long last = lastTridentRiptideDashMs.getOrDefault(playerId, 0L);
+        if (now - last < TRIDENT_RIPTIDE_DASH_COOLDOWN_MS) return;
+        lastTridentRiptideDashMs.put(playerId, now);
+
+        World world = player.getWorld();
+        Location start = player.getEyeLocation().clone().add(player.getLocation().getDirection().normalize().multiply(0.8));
+        Vector dir = player.getLocation().getDirection().normalize();
+
+        axeWarpFallImmune.add(playerId);
+        bootAlwaysSlamFallImmune.add(playerId);
+
+        ItemStack displayStack = trident.clone();
+        displayStack.setAmount(1);
+        ItemDisplay display = world.spawn(start, ItemDisplay.class, d -> {
+            d.setItemStack(displayStack);
+            d.setTeleportDuration(1);
+            d.setInterpolationDuration(1);
+        });
+
+        Vector dashVel = dir.clone().multiply(2.55);
+        dashVel.setY(Math.max(0.35, dashVel.getY() * 0.85 + 0.25));
+        player.setVelocity(dashVel);
+        world.playSound(player.getLocation(), Sound.ITEM_TRIDENT_RIPTIDE_3, 1.3f, 1.0f);
+
+        final Set<UUID> hitTargets = new HashSet<>();
+        final AtomicReference<BukkitTask> taskRef = new AtomicReference<>();
+
+        BukkitTask task = Bukkit.getScheduler().runTaskTimer(this, new Runnable() {
+            int tick = 0;
+            Location spearLoc = start.clone();
+
+            @Override
+            public void run() {
+                tick++;
+                Player owner = Bukkit.getPlayer(playerId);
+                BukkitTask self = taskRef.get();
+                if (owner == null || !owner.isOnline() || owner.isDead() || tick > 16) {
+                    if (display.isValid()) display.remove();
+                    if (self != null) self.cancel();
+                    return;
+                }
+
+                spearLoc.add(dir.clone().multiply(2.4));
+                if (display.isValid()) {
+                    display.teleport(spearLoc);
+                    display.setTransformation(new Transformation(
+                            new Vector3f(0, 0, 0),
+                            new AxisAngle4f(tick * 0.55f, 0, 1, 0),
+                            new Vector3f(1.4f, 1.4f, 1.4f),
+                            new AxisAngle4f(0, 0, 1, 0)
+                    ));
+                }
+
+                Vector toSpear = spearLoc.toVector().subtract(owner.getLocation().add(0, 1, 0).toVector());
+                if (toSpear.lengthSquared() > 1e-4) {
+                    Vector followVel = toSpear.normalize().multiply(2.2);
+                    followVel.setY(Math.max(-0.2, followVel.getY()));
+                    owner.setVelocity(followVel);
+                }
+
+                Location pLoc = owner.getLocation().add(0, 1.0, 0);
+                world.spawnParticle(Particle.ELECTRIC_SPARK, pLoc, 10, 0.4, 0.4, 0.4, 0.06);
+                world.spawnParticle(Particle.SPLASH, pLoc, 12, 0.45, 0.35, 0.45, 0.08);
+
+                for (Entity e : world.getNearbyEntities(spearLoc, 2.4, 2.4, 2.4)) {
+                    if (!(e instanceof LivingEntity target) || target.getUniqueId().equals(playerId)) continue;
+                    if (!hitTargets.add(target.getUniqueId())) continue;
+                    target.damage(TRIDENT_FLIGHT_DAMAGE, owner);
+                    world.strikeLightningEffect(target.getLocation());
+                }
+
+                if (tick == 16) {
+                    triggerTridentLightningArea(owner, owner.getLocation());
+                    if (display.isValid()) display.remove();
+                }
+            }
+        }, 1L, 1L);
+        taskRef.set(task);
+    }
+
+    @EventHandler(priority = EventPriority.HIGH)
+    public void onPlayerRiptide(PlayerRiptideEvent event) {
+        Player player = event.getPlayer();
+        ItemStack item = event.getItem();
+        if (item.getType() != Material.TRIDENT) return;
+
+        axeWarpFallImmune.add(player.getUniqueId());
+        bootAlwaysSlamFallImmune.add(player.getUniqueId());
+
+        if (getStars(item) >= MAX_STARSSS) {
+            triggerTridentLightningArea(player, player.getLocation());
+        }
+    }
+
     @EventHandler
     public void onBowShoot(EntityShootBowEvent event) {
         if (!(event.getEntity() instanceof Player player)) return;
@@ -1393,41 +1500,23 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             Vector right = forward.clone().crossProduct(worldUp).normalize();
             Vector up = right.clone().crossProduct(forward).normalize();
 
-            double spreadRad = transcendedBow ? Math.toRadians(5.5) : Math.toRadians(4.0);
-            int[] offsets = {-1, 0, 1};
+            double spreadRad = transcendedBow ? Math.toRadians(9.5) : Math.toRadians(7.5);
+            int[] offsets = {-2, -1, 0, 1, 2};
 
             for (int gx : offsets) {
                 for (int gy : offsets) {
                     if (gx == 0 && gy == 0) continue;
 
                     Vector dir = forward.clone()
-                            .add(right.clone().multiply(Math.tan(spreadRad) * gx))
-                            .add(up.clone().multiply(Math.tan(spreadRad) * gy))
+                            .add(right.clone().multiply(Math.tan(spreadRad) * (gx / 2.0)))
+                            .add(up.clone().multiply(Math.tan(spreadRad) * (gy / 2.0)))
                             .normalize()
                             .multiply(speed);
 
                     Arrow extra = player.launchProjectile(Arrow.class, dir);
-                    extra.setDamage(totalArrowDamage * 0.75);
+                    extra.setDamage(totalArrowDamage * 0.55);
                     extra.setCritical(originalArrow.isCritical());
-                    extra.setFireTicks(originalArrow.getFireTicks() + (transcendedBow ? 80 : 0));
-                    extra.setPickupStatus(AbstractArrow.PickupStatus.CREATIVE_ONLY);
-                    extra.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
-                }
-            }
-            if (transcendedBow) {
-                double outerSpread = Math.toRadians(11.0);
-                int[][] outerOffsets = {{0, 2}, {0, -2}, {2, 0}, {-2, 0}};
-                for (int[] o : outerOffsets) {
-                    Vector dir = forward.clone()
-                            .add(right.clone().multiply(Math.tan(outerSpread) * (o[0] / 2.0)))
-                            .add(up.clone().multiply(Math.tan(outerSpread) * (o[1] / 2.0)))
-                            .normalize()
-                            .multiply(speed);
-
-                    Arrow extra = player.launchProjectile(Arrow.class, dir);
-                    extra.setDamage(totalArrowDamage * 0.75);
-                    extra.setCritical(originalArrow.isCritical());
-                    extra.setFireTicks(originalArrow.getFireTicks() + 80);
+                    extra.setFireTicks(originalArrow.getFireTicks() + (transcendedBow ? 60 : 0));
                     extra.setPickupStatus(AbstractArrow.PickupStatus.CREATIVE_ONLY);
                     extra.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
                 }
@@ -2045,10 +2134,36 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         player.getWorld().spawnParticle(Particle.CLOUD, player.getLocation(), 12, 0.3, 0.1, 0.3, 0.05);
     }
 
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onMainHandShieldInvulnerable(EntityDamageEvent event) {
+        if (!(event.getEntity() instanceof Player player)) return;
+
+        ItemStack mainHand = player.getInventory().getItemInMainHand();
+        ItemStack offHand = player.getInventory().getItemInOffHand();
+        if (mainHand.getType() == Material.SHIELD && offHand.getType() != Material.SHIELD && player.isBlocking()) {
+            event.setCancelled(true);
+            player.setFireTicks(0);
+        }
+    }
+
     @EventHandler
     public void onSpecialDamageImmunity(EntityDamageEvent event) {
         if (!(event.getEntity() instanceof Player player)) return;
         EntityDamageEvent.DamageCause cause = event.getCause();
+
+        if (cause == EntityDamageEvent.DamageCause.SONIC_BOOM
+                && enderPearlShieldActive.contains(player.getUniqueId())) {
+            event.setCancelled(true);
+            player.getWorld().spawnParticle(Particle.SONIC_BOOM, player.getLocation().add(0, 1.0, 0), 1);
+            player.getWorld().playSound(player.getLocation(), Sound.BLOCK_BEACON_DEACTIVATE, 1.0f, 1.5f);
+
+            for (Entity nearby : player.getWorld().getNearbyEntities(player.getLocation(), 12.0, 8.0, 12.0)) {
+                if (nearby instanceof LivingEntity living && !living.getUniqueId().equals(player.getUniqueId())) {
+                    living.damage(ENDER_PEARL_SONIC_REFLECT_DAMAGE, player);
+                }
+            }
+            return;
+        }
 
         if (cause == EntityDamageEvent.DamageCause.FALL) {
             UUID id = player.getUniqueId();
@@ -2247,6 +2362,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         lastSwordWaveTimeMs.remove(id);
         lastSpearSonicTimeMs.remove(id);
         lastTridentLightningTimeMs.remove(id);
+        lastTridentRiptideDashMs.remove(id);
         lastTridentEquipBoltMs.remove(id);
         lastAxeThrowTimeMs.remove(id);
         lastBootsSlamTimeMs.remove(id);
@@ -2359,7 +2475,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             enderPearlShieldActive.add(playerId);
             player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 1.2f, 1.3f);
             player.getWorld().playSound(player.getLocation(), Sound.BLOCK_BEACON_ACTIVATE, 1.0f, 1.4f);
-            player.sendMessage(ChatColor.DARK_PURPLE + "[엔더 진주 10★] 소모되어 좌클릭할 때까지 주변 1블록 방어막이 유지됩니다!");
+            player.sendMessage(ChatColor.DARK_PURPLE + "[엔더 진주 10★] 소모되어 좌클릭할 때까지 방어막(음파 무효화·이동 판정)이 유지됩니다!");
             return;
         }
 
@@ -2450,6 +2566,12 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }
 
         if (handItem.getType() == Material.TRIDENT && getStars(handItem) >= MAX_STARSSS) {
+            if (player.isSneaking() || handItem.containsEnchantment(Enchantment.RIPTIDE)) {
+                event.setCancelled(true);
+                launchThorRiptideDash(player, handItem);
+                return;
+            }
+
             long now = System.currentTimeMillis();
             long last = lastTridentLightningTimeMs.getOrDefault(playerId, 0L);
             if (now - last < TRIDENT_RIGHT_CLICK_COOLDOWN_MS) return;
@@ -2903,19 +3025,19 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             addBonus(meta, "attack_damage", stars * 2.2 + (transcended ? 10.0 : 0.0), AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "attack_speed", stars * 0.20, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             if (type == Material.TRIDENT && stars >= MAX_STARSSS) {
-                tenStarLines.add(ChatColor.AQUA + "10강 효과: 번개(30, 반경 7.5) · 궤적 감전(16) · 투척/귀환 낙뢰");
+                tenStarLines.add(ChatColor.AQUA + "10강 효과: 번개(18, 반경 7.5) · 궤적 감전(9) · 토르 급류 대시");
             } else if (stars >= MAX_STARSSS) {
                 tenStarLines.add(ChatColor.AQUA + "10강 효과: 워든 초음파(40, 반경 7.0, 쿨 0.75s)");
             }
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: " + getTranscendDescription(type));
         } else if (type == Material.BOW) {
-            if (stars >= MAX_STARSSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 3x3 폭발 화살(9발)");
-            if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: 13발 폭발 화살 발사");
+            if (stars >= MAX_STARSSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 5x5 격자 폭발 화살(24발)");
+            if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: 광역 격자 폭발 화살 강화");
         } else if (type == Material.SPECTRAL_ARROW) {
             if (stars > 0) tenStarLines.add(ChatColor.AQUA + "분광화살 강화 +" + stars + " (호밍/폭발 배율 상승)");
-            if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: 초월 분광화살(9발 유도/폭발)");
+            if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: 초월 분광화살(유도/폭발)");
         } else if (type == Material.SHIELD) {
-            if (stars >= MAX_STARSSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 쿨타임 제거 · 80% 반사 · 우클릭 수리 질문");
+            if (stars >= MAX_STARSSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 쿨타임 제거 · 80% 반사 · 메인손 무적 · 수리 질문");
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: " + getTranscendDescription(type));
         } else if (type == Material.TOTEM_OF_UNDYING) {
             if (stars >= MAX_STARSSS) {
@@ -2924,7 +3046,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             }
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: " + getTranscendDescription(type));
         } else if (type == Material.ENDER_PEARL) {
-            if (stars >= MAX_STARSSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 우클릭 시 소모·좌클릭할 때까지 1블록 방어막(엔티티/화살 차단)");
+            if (stars >= MAX_STARSSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 방어막(음파 무효화·이동 시 튕김/감속, 좌클릭 해제)");
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: " + getTranscendDescription(type));
         } else if (type == Material.NETHER_STAR) {
             if (stars >= MAX_STARSSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 우클릭 시 지정 위치 메테오 낙하 (쿨타임 1분)");
