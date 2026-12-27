@@ -131,6 +131,10 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final double BOW_EXPLOSION_EXTRA_DAMAGE = 9.0;
     private static final int YONDU_MAX_TICKS = 1200;
     private static final String YONDU_SOUND_KEY = "starforce:yondu_whistle";
+    private static final float NETHER_STAR_EXPLOSION_POWER = 10.0f;
+    private static final float NETHER_STAR_TRANSCEND_EXPLOSION_POWER = 16.0f;
+    private static final double NETHER_STAR_DAMAGE_RADIUS = 12.0;
+    private static final double NETHER_STAR_TRANSCEND_DAMAGE_RADIUS = 20.0;
 
     // 초월 검 24° 부채꼴 초승달 검기 (원거리 사거리·피해 강화)
     private static final int CRESCENT_WAVE_FAN_COUNT = 5;
@@ -206,6 +210,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
     // 상시 신발 내리찍기 낙뎀 면역
     private final Set<UUID> bootAlwaysSlamFallImmune = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> netherStarBlastImmune = ConcurrentHashMap.newKeySet();
     private final Set<UUID> pendingAxeGroundSlam = ConcurrentHashMap.newKeySet();
     private final Set<UUID> pendingBootsGroundSlam = ConcurrentHashMap.newKeySet();
 
@@ -226,7 +231,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
     private record ActiveAxeThrow(ItemDisplay display, BukkitTask task, ItemStack snapshot, int slot) {}
     private record ActiveVerticalAxe(ItemStack item, int slot, ItemDisplay display, BukkitTask task) {}
-    private record ActiveYonduArrow(ItemStack bow, int slot, Arrow arrow, BukkitTask task) {}
+    private record ActiveYonduArrow(ItemStack bow, int slot, ItemDisplay display, BukkitTask task) {}
 
     private static final double[][] RATES = {
             {0.95, 0.00},
@@ -691,6 +696,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         if (type == Material.SPECTRAL_ARROW) return "발광 화살(유도/폭발) 피해·범위 강화";
         if (type == Material.SHIELD) return "쿨타임 제거 · 반사 강화 · 수리 확인 질문";
         if (type == Material.TOTEM_OF_UNDYING) return "부활 시 10LV 추가 부활 수락/거절 질문";
+        if (type == Material.NETHER_STAR) return "더 큰 범위 폭발 + 블록 파괴 + 화염 생성 (시전자 무적)";
         if (name.endsWith("_PICKAXE")) return "3x3 범위 채굴 · 채굴 효율 강화";
         if (name.endsWith("_HELMET")) return "항시 야간투시 · 수중호흡 · 포화 · 디버프 해제";
         if (name.endsWith("_CHESTPLATE")) return "최대 체력 100(하트 50개) + 자동 회복";
@@ -1031,17 +1037,17 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         axeDashPendingRecall.add(playerId);
         axeWarpFallImmune.add(playerId);
 
-        if (dist > 28.0) {
-            Location safe = targetLoc.clone().add(0, 0.5, 0);
+        if (dist > 36.0) {
+            Location safe = targetLoc.clone().add(0, 0.6, 0);
             safe.setYaw(from.getYaw());
             safe.setPitch(from.getPitch());
             player.teleport(safe);
         } else {
             Vector toAxe = targetLoc.toVector().subtract(from.toVector());
             if (toAxe.lengthSquared() > 1e-4) {
-                double speed = Math.min(3.8, Math.max(1.75, toAxe.length() * 0.28));
+                double speed = Math.min(3.6, Math.max(1.9, toAxe.length() * 0.35));
                 Vector vel = toAxe.normalize().multiply(speed);
-                vel.setY(Math.max(0.42, vel.getY() + 0.25));
+                vel.setY(Math.max(0.48, vel.getY() + 0.28));
                 player.setVelocity(vel);
             }
         }
@@ -1114,10 +1120,12 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             Location boltLoc = center.clone().add(Math.cos(ang) * 3.5, 0, Math.sin(ang) * 3.5);
             world.strikeLightningEffect(boltLoc);
         }
+        player.setFireTicks(0);
         int fireRadius = transcendedAxe ? 4 : 3;
         for (int dx = -fireRadius; dx <= fireRadius; dx++) {
             for (int dz = -fireRadius; dz <= fireRadius; dz++) {
-                if (dx * dx + dz * dz > fireRadius * fireRadius) continue;
+                int distSq = dx * dx + dz * dz;
+                if (distSq < 4 || distSq > fireRadius * fireRadius) continue;
                 Block spot = center.clone().add(dx, 0, dz).getBlock();
                 if (spot.getType().isAir() && !spot.getRelative(BlockFace.DOWN).getType().isAir()) {
                     spot.setType(Material.FIRE);
@@ -1198,7 +1206,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private void launchYonduArrow(Player player, ItemStack bow, int slot) {
         UUID playerId = player.getUniqueId();
         World world = player.getWorld();
-        Location start = player.getEyeLocation().clone().add(player.getLocation().getDirection().normalize().multiply(0.8));
+        Location start = player.getEyeLocation().clone().add(player.getLocation().getDirection().normalize().multiply(0.9));
         world.playSound(player.getLocation(), YONDU_SOUND_KEY, 1.4f, 1.0f);
         Bukkit.getScheduler().runTaskLater(this, () -> {
             if (player.isOnline()) player.stopSound(YONDU_SOUND_KEY);
@@ -1210,50 +1218,25 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         boolean bowTranscended = isTranscended(bow);
         double yonduDamage = 12.0 + (spectralStars * 3.0) + (spectralTranscended ? 10.0 : 0.0) + (bowTranscended ? 8.0 : 0.0);
 
-        Arrow arrow = world.spawn(start, Arrow.class, a -> {
-            a.setShooter(player);
-            a.setPickupStatus(AbstractArrow.PickupStatus.DISALLOWED);
-            a.setCritical(true);
-            a.setDamage(yonduDamage);
+        ItemStack displayItem = (spectralStack != null) ? spectralStack.clone() : new ItemStack(Material.SPECTRAL_ARROW);
+        displayItem.setAmount(1);
+        ItemDisplay display = world.spawn(start, ItemDisplay.class, d -> {
+            d.setItemStack(displayItem);
+            d.setTeleportDuration(1);
+            d.setInterpolationDuration(1);
         });
-
-        if (bowTranscended || spectralTranscended) {
-            Vector forward = player.getLocation().getDirection().normalize();
-            Vector worldUp = Math.abs(forward.getY()) > 0.99 ? new Vector(0, 0, 1) : new Vector(0, 1, 0);
-            Vector right = forward.clone().crossProduct(worldUp).normalize();
-            Vector up = right.clone().crossProduct(forward).normalize();
-            double spreadRad = Math.toRadians(6.0);
-            int[] offsets = {-1, 0, 1};
-            for (int gx : offsets) {
-                for (int gy : offsets) {
-                    if (gx == 0 && gy == 0) continue;
-                    Vector dir = forward.clone()
-                            .add(right.clone().multiply(Math.tan(spreadRad) * gx))
-                            .add(up.clone().multiply(Math.tan(spreadRad) * gy))
-                            .normalize()
-                            .multiply(1.35);
-                    Arrow extra = world.spawn(start, Arrow.class, a -> {
-                        a.setShooter(player);
-                        a.setPickupStatus(AbstractArrow.PickupStatus.DISALLOWED);
-                        a.setCritical(true);
-                        a.setDamage(yonduDamage * 0.85);
-                        a.setVelocity(dir);
-                    });
-                    extra.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
-                }
-            }
-        }
 
         AtomicReference<BukkitTask> taskRef = new AtomicReference<>();
         BukkitTask task = Bukkit.getScheduler().runTaskTimer(this, new Runnable() {
             int tick = 0;
+            Location cur = start.clone();
 
             @Override
             public void run() {
                 tick++;
                 Player owner = Bukkit.getPlayer(playerId);
                 BukkitTask self = taskRef.get();
-                if (owner == null || !owner.isOnline() || owner.isDead() || !arrow.isValid()) {
+                if (owner == null || !owner.isOnline() || owner.isDead() || !display.isValid()) {
                     recallYonduArrow(playerId, true);
                     if (self != null) self.cancel();
                     return;
@@ -1265,7 +1248,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                     return;
                 }
 
-                // 내 시선(조준점)을 따라가며 유도되는 욘두 화살
                 RayTraceResult gazeHit = world.rayTraceBlocks(
                         owner.getEyeLocation(),
                         owner.getLocation().getDirection(),
@@ -1275,36 +1257,39 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                         ? gazeHit.getHitPosition().toLocation(world)
                         : owner.getEyeLocation().add(owner.getLocation().getDirection().normalize().multiply(28.0));
 
-                Vector toGaze = gazeTarget.toVector().subtract(arrow.getLocation().toVector());
+                Vector toGaze = gazeTarget.toVector().subtract(cur.toVector());
                 Vector desiredDir = (toGaze.lengthSquared() > 1e-4)
                         ? toGaze.normalize()
                         : owner.getLocation().getDirection().normalize();
 
-                Vector currentVel = arrow.getVelocity();
-                Vector currentDir = (currentVel.lengthSquared() > 1e-4)
-                        ? currentVel.clone().normalize()
-                        : desiredDir.clone();
+                cur.add(desiredDir.clone().multiply(1.45));
+                display.teleport(cur);
+                display.setTransformation(new Transformation(
+                        new Vector3f(0f, 0f, 0f),
+                        new AxisAngle4f(tick * 0.35f, 0f, 0f, 1f),
+                        new Vector3f(1.25f, 1.25f, 1.25f),
+                        new AxisAngle4f(0f, 0f, 1f, 0f)
+                ));
 
-                Vector blendedDir = currentDir.multiply(0.72).add(desiredDir.multiply(0.28)).normalize();
-                arrow.setVelocity(blendedDir.multiply(1.55));
-                arrow.setRotation(
-                        (float) Math.toDegrees(Math.atan2(-blendedDir.getX(), blendedDir.getZ())),
-                        (float) Math.toDegrees(Math.asin(Math.max(-1.0, Math.min(1.0, -blendedDir.getY()))))
-                );
-                world.spawnParticle(Particle.END_ROD, arrow.getLocation(), 3, 0.06, 0.06, 0.06, 0.01);
-                world.spawnParticle(Particle.SOUL_FIRE_FLAME, arrow.getLocation(), 1, 0.03, 0.03, 0.03, 0.01);
+                world.spawnParticle(Particle.END_ROD, cur, 3, 0.06, 0.06, 0.06, 0.01);
+                world.spawnParticle(Particle.SOUL_FIRE_FLAME, cur, 1, 0.03, 0.03, 0.03, 0.01);
+
+                for (Entity e : world.getNearbyEntities(cur, 1.8, 1.8, 1.8)) {
+                    if (!(e instanceof LivingEntity target) || target.getUniqueId().equals(playerId)) continue;
+                    target.damage(yonduDamage, owner);
+                }
             }
         }, 1L, 1L);
 
         taskRef.set(task);
-        activeYonduArrows.put(playerId, new ActiveYonduArrow(bow.clone(), slot, arrow, task));
+        activeYonduArrows.put(playerId, new ActiveYonduArrow(bow.clone(), slot, display, task));
     }
 
     private void recallYonduArrow(UUID playerId, boolean returnBow) {
         ActiveYonduArrow active = activeYonduArrows.remove(playerId);
         if (active == null) return;
         active.task().cancel();
-        if (active.arrow().isValid()) active.arrow().remove();
+        if (active.display().isValid()) active.display().remove();
 
         Player player = Bukkit.getPlayer(playerId);
         if (returnBow && player != null && player.isOnline()) {
@@ -1905,6 +1890,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 || cause == EntityDamageEvent.DamageCause.POISON
                 || cause == EntityDamageEvent.DamageCause.ENTITY_EXPLOSION
                 || cause == EntityDamageEvent.DamageCause.BLOCK_EXPLOSION) {
+            if (netherStarBlastImmune.contains(player.getUniqueId())) {
+                event.setCancelled(true);
+                player.setFireTicks(0);
+                return;
+            }
             ItemStack helmet = player.getInventory().getHelmet();
             if (helmet != null && helmet.getType().name().endsWith("_HELMET") && getStars(helmet) >= MAX_STARS) {
                 event.setCancelled(true);
@@ -2093,6 +2083,58 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 openTranscendGui(player, handItem);
                 return;
             }
+        }
+
+        // 0) 불토(토템) / 방패 우클릭 시 레벨 소모 확인 질문
+        if (handItem.getType() == Material.TOTEM_OF_UNDYING && getStars(handItem) >= MAX_STARS) {
+            event.setCancelled(true);
+            if (!extraRevivePromptTokens.containsKey(playerId)) {
+                armExtraRevivePrompt(player);
+            }
+            return;
+        }
+        if (handItem.getType() == Material.SHIELD && getStars(handItem) >= MAX_STARS) {
+            event.setCancelled(true);
+            if (!shieldRepairPromptTokens.containsKey(playerId)) {
+                UUID token = UUID.randomUUID();
+                shieldRepairPromptTokens.put(playerId, token);
+                Component msg = Component.text("[방패 10★] 레벨 " + SHIELD_REPAIR_LEVEL_COST + "을 소모해 내구도를 수리할까요? ", NamedTextColor.GOLD)
+                        .append(Component.text("[수락 (-1 LV)]", NamedTextColor.GREEN, TextDecoration.BOLD)
+                                .clickEvent(ClickEvent.runCommand("/sf repairshield yes")))
+                        .append(Component.text("  "))
+                        .append(Component.text("[거절]", NamedTextColor.RED, TextDecoration.BOLD)
+                                .clickEvent(ClickEvent.runCommand("/sf repairshield no")));
+                player.sendMessage(msg);
+            }
+            return;
+        }
+        // 0-1) 네더의 별 10★ / 초월 우클릭 시 주변 대폭발 (실제 블록 파괴, 시전자 무적)
+        if (handItem.getType() == Material.NETHER_STAR && getStars(handItem) >= MAX_STARS) {
+            event.setCancelled(true);
+            boolean transcendedStar = isTranscended(handItem);
+            float power = transcendedStar ? NETHER_STAR_TRANSCEND_EXPLOSION_POWER : NETHER_STAR_EXPLOSION_POWER;
+            double radius = transcendedStar ? NETHER_STAR_TRANSCEND_DAMAGE_RADIUS : NETHER_STAR_DAMAGE_RADIUS;
+            Location loc = player.getLocation();
+            World world = loc.getWorld();
+            if (world != null) {
+                netherStarBlastImmune.add(playerId);
+                try {
+                    world.createExplosion(loc, power, transcendedStar, true, player);
+                    world.spawnParticle(Particle.EXPLOSION_EMITTER, loc, transcendedStar ? 5 : 3, 2.0, 1.0, 2.0, 0.1);
+                    if (transcendedStar) {
+                        world.spawnParticle(Particle.FLAME, loc, 120, 4.0, 1.5, 4.0, 0.2);
+                    }
+                    for (Entity e : world.getNearbyEntities(loc, radius, radius, radius)) {
+                        if (e instanceof LivingEntity target && !target.getUniqueId().equals(playerId)) {
+                            target.damage(transcendedStar ? 60.0 : 35.0, player);
+                            if (transcendedStar) target.setFireTicks(160);
+                        }
+                    }
+                } finally {
+                    Bukkit.getScheduler().runTaskLater(this, () -> netherStarBlastImmune.remove(playerId), 40L);
+                }
+            }
+            return;
         }
 
         // 1) 욘두 화살 토글/회수 (동일 틱 가드)
@@ -2488,7 +2530,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 || type == Material.CROSSBOW
                 || type == Material.SHIELD
                 || type == Material.TOTEM_OF_UNDYING
-                || type == Material.SPECTRAL_ARROW;
+                || type == Material.SPECTRAL_ARROW
+                || type == Material.NETHER_STAR;
     }
 
     private int getStars(ItemStack item) {
@@ -2633,6 +2676,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 tenStarLines.add(ChatColor.AQUA + "10강 효과: 부활 시 10LV 추가 부활 수락/거절 질문 (스택 " + charges + ")");
             }
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: " + getTranscendDescription(type));
+        } else if (type == Material.NETHER_STAR) {
+            if (stars >= MAX_STARS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 우클릭 시 주변 대폭발 (실제 블록 파괴, 시전자 무적)");
+            if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: 초월 대폭발 (더 큰 범위 + 화염, 시전자 무적)");
         } else if (name.endsWith("_PICKAXE")) {
             addBonus(meta, "mining_efficiency", stars * 2.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "attack_damage", stars * 1.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
