@@ -47,7 +47,6 @@ import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.player.PlayerFishEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
-import org.bukkit.event.player.PlayerItemCooldownEvent;
 import org.bukkit.event.player.PlayerItemDamageEvent;
 import org.bukkit.event.player.PlayerItemHeldEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
@@ -1313,7 +1312,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             return;
         }
 
-        if (event.getEntity() instanceof Player defender && event.isBlocked()) {
+        if (event.getEntity() instanceof Player defender && defender.isBlocking()) {
             UUID defId = defender.getUniqueId();
             if (!reflectingShieldDamage.contains(defId) && getEquippedTenStarShield(defender) != null) {
                 Entity src = (event.getDamager() instanceof Projectile pr && pr.getShooter() instanceof Entity se) ? se : event.getDamager();
@@ -1761,13 +1760,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
                     player.setFireTicks(0);
                 }
             }
-        }
-    }
-
-    @EventHandler(ignoreCancelled = true)
-    public void onShieldCooldown(PlayerItemCooldownEvent event) {
-        if (event.getType() == Material.SHIELD && getEquippedTenStarShield(event.getPlayer()) != null) {
-            event.setCancelled(true);
         }
     }
 
