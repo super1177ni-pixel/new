@@ -1271,21 +1271,40 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                     return;
                 }
 
-                RayTraceResult gazeHit = world.rayTraceBlocks(
-                        owner.getEyeLocation(),
-                        owner.getLocation().getDirection(),
-                        48.0
-                );
-                Location gazeTarget = (gazeHit != null)
-                        ? gazeHit.getHitPosition().toLocation(world)
-                        : owner.getEyeLocation().add(owner.getLocation().getDirection().normalize().multiply(28.0));
+                LivingEntity bestTarget = null;
+                double bestScore = Double.MAX_VALUE;
+                Vector lookDir = owner.getLocation().getDirection().normalize();
+                Location eyeLoc = owner.getEyeLocation();
 
-                Vector toGaze = gazeTarget.toVector().subtract(cur.toVector());
-                Vector desiredDir = (toGaze.lengthSquared() > 1e-4)
-                        ? toGaze.normalize()
-                        : owner.getLocation().getDirection().normalize();
+                for (Entity e : world.getNearbyEntities(cur, 28.0, 20.0, 28.0)) {
+                    if (!(e instanceof LivingEntity candidate)) continue;
+                    if (candidate.getUniqueId().equals(playerId) || candidate.isDead()) continue;
+                    Location aimLoc = candidate.getLocation().add(0, candidate.getHeight() * 0.55, 0);
+                    Vector toCand = aimLoc.toVector().subtract(eyeLoc.toVector());
+                    double distToArrow = aimLoc.distance(cur);
+                    double dot = toCand.lengthSquared() > 1e-4 ? lookDir.dot(toCand.normalize()) : 0.0;
+                    double score = distToArrow - (dot * 18.0);
+                    if (score < bestScore) {
+                        bestScore = score;
+                        bestTarget = candidate;
+                    }
+                }
 
-                cur.add(desiredDir.clone().multiply(1.45));
+                Vector desiredDir;
+                if (bestTarget != null) {
+                    Location aimLoc = bestTarget.getLocation().add(0, bestTarget.getHeight() * 0.55, 0);
+                    Vector toTarget = aimLoc.toVector().subtract(cur.toVector());
+                    desiredDir = toTarget.lengthSquared() > 1e-4 ? toTarget.normalize() : lookDir;
+                } else {
+                    RayTraceResult gazeHit = world.rayTraceBlocks(eyeLoc, lookDir, 64.0);
+                    Location gazeTarget = (gazeHit != null)
+                            ? gazeHit.getHitPosition().toLocation(world)
+                            : eyeLoc.clone().add(lookDir.clone().multiply(36.0));
+                    Vector toGaze = gazeTarget.toVector().subtract(cur.toVector());
+                    desiredDir = toGaze.lengthSquared() > 1e-4 ? toGaze.normalize() : lookDir;
+                }
+
+                cur.add(desiredDir.clone().multiply(1.65));
                 display.teleport(cur);
                 display.setTransformation(new Transformation(
                         new Vector3f(0f, 0f, 0f),
@@ -1297,8 +1316,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 world.spawnParticle(Particle.END_ROD, cur, 3, 0.06, 0.06, 0.06, 0.01);
                 world.spawnParticle(Particle.SOUL_FIRE_FLAME, cur, 1, 0.03, 0.03, 0.03, 0.01);
 
-                for (Entity e : world.getNearbyEntities(cur, 1.8, 1.8, 1.8)) {
+                for (Entity e : world.getNearbyEntities(cur, 2.8, 2.8, 2.8)) {
                     if (!(e instanceof LivingEntity target) || target.getUniqueId().equals(playerId)) continue;
+                    target.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 200, 0, false, true, true));
                     target.damage(yonduDamage, owner);
                 }
             }
@@ -1464,6 +1484,10 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     @EventHandler(priority = EventPriority.HIGH)
     public void onWeaponSpecialHit(EntityDamageByEntityEvent event) {
         if (event.isCancelled()) return;
+
+        if (event.getDamager() instanceof org.bukkit.entity.SpectralArrow spectralArrow && event.getEntity() instanceof LivingEntity target) {
+            target.addPotionEffect(new PotionEffect(PotionEffectType.GLOWING, 200, 0, false, true, true));
+        }
 
         if (event.getDamager() instanceof Trident trident) {
             Byte done = trident.getPersistentDataContainer().get(tridentHitKey, PersistentDataType.BYTE);
