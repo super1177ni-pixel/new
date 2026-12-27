@@ -1033,7 +1033,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 tick++;
                 Player owner = Bukkit.getPlayer(playerId);
                 BukkitTask self = taskRef.get();
-                if (owner == null || !owner.isOnline() || tick > 180) {
+                if (owner == null || !owner.isOnline() || (tick > 70 && !axeDashPendingRecall.contains(playerId)) || tick > 200) {
                     recallVerticalAxe(playerId, true);
                     if (self != null) self.cancel();
                     return;
@@ -1042,6 +1042,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 Location next = cur.clone().add(dir.clone().multiply(2.35));
                 if (!next.getBlock().isPassable() && next.getBlock().getType().isOccluding()) {
                     verticalAxeLocations.put(playerId, cur.clone());
+                    if (display.isValid()) {
+                        display.teleport(cur.clone());
+                    }
                     owner.getWorld().playSound(cur, Sound.BLOCK_ANVIL_LAND, 0.7f, 1.35f);
                     if (self != null) self.cancel();
                     return;
@@ -1050,13 +1053,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 cur = next;
                 verticalAxeLocations.put(playerId, cur.clone());
 
-                Vector moveDir = dir.clone().normalize();
-                float dirYaw = (float) Math.atan2(-moveDir.getX(), moveDir.getZ());
-                float dirPitch = (float) Math.asin(Math.max(-1.0, Math.min(1.0, moveDir.getY())));
                 Quaternionf leftRot = new Quaternionf()
-                        .rotationY(dirYaw)
-                        .rotateX(-dirPitch + (float) (Math.PI / 2.0))
-                        .rotateZ(zBiasRad + tick * AXE_SPIN_STEP);
+                        .rotationY(yawRad + tick * AXE_SPIN_STEP)
+                        .rotateZ(zBiasRad);
                 display.teleport(cur);
                 display.setTransformation(new Transformation(
                         new Vector3f(0f, 0f, 0f),
@@ -1081,7 +1080,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         taskRef.set(task);
         axeDashPendingRecall.remove(playerId);
         activeVerticalAxes.put(playerId, new ActiveVerticalAxe(axeItem, slot, display, task));
-        player.sendMessage(ChatColor.AQUA + "[도끼 10★] 투척됨! 다시 우클릭하면 도끼 위치로 대시합니다.");
+        player.sendMessage(ChatColor.AQUA + "[도끼 10★ v22] 투척됨! 가만두면 회수되고, 재우클릭 시 투척 위치로 대시합니다.");
     }
 
     private void dashTowardThrownAxe(Player player, Location targetLoc) {
@@ -1093,8 +1092,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         bootAlwaysSlamFallImmune.add(playerId);
         player.setSwimming(true);
         player.setGliding(true);
-        player.setSwimming(true);
-        player.setGliding(true);
+        Location lookLoc = from.clone();
+        if (targetLoc.distanceSquared(from) > 0.01) {
+            lookLoc.setDirection(targetLoc.toVector().subtract(from.toVector()).normalize());
+            player.teleport(lookLoc);
+        }
 
         Vector initialToAxe = targetLoc.toVector().subtract(from.toVector());
         if (initialToAxe.lengthSquared() > 1e-4) {
@@ -1405,6 +1407,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
         Vector dashVel = dir.clone().multiply(2.55);
         dashVel.setY(Math.max(0.35, dashVel.getY() * 0.85 + 0.25));
+        player.setSwimming(true);
+        player.setGliding(true);
         player.setVelocity(dashVel);
         world.playSound(player.getLocation(), Sound.ITEM_TRIDENT_RIPTIDE_3, 1.3f, 1.0f);
 
@@ -2545,8 +2549,13 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             }
         }
 
+        ActiveVerticalAxe activeVertAxe = activeVerticalAxes.get(playerId);
         Location axeLoc = verticalAxeLocations.get(playerId);
-        if (axeLoc != null && axeLoc.getWorld() != null && axeLoc.getWorld().equals(player.getWorld())
+        if (axeLoc == null && activeVertAxe != null && activeVertAxe.display().isValid()) {
+            axeLoc = activeVertAxe.display().getLocation();
+        }
+        if (activeVertAxe != null && axeLoc != null
+                && axeLoc.getWorld() != null && axeLoc.getWorld().equals(player.getWorld())
                 && !axeDashPendingRecall.contains(playerId)) {
             event.setCancelled(true);
             dashTowardThrownAxe(player, axeLoc);
@@ -3149,7 +3158,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         return result;
     }
 
-    // === v13 Effect Overrides ===
+    // === v22 Effect Overrides ===
     private final Map<UUID, Long> lastSwordWaveMs = new HashMap<>();
 
     private boolean canUseSwordWave(Player player) {
