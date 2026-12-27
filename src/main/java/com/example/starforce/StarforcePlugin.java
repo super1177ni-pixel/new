@@ -102,14 +102,14 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
 
     // 도끼 10강 부메랑 + 화염 + 착탄 폭발 + 세로 회전축 투척/대시 + 내려찍기
     private static final long AXE_BOOMERANG_COOLDOWN_MS = 1300L;
-    private static final double AXE_BOOMERANG_RANGE = 16.0;
+    private static final double AXE_BOOMERANG_RANGE = 42.0;
     private static final double AXE_BOOMERANG_HIT_DAMAGE = 24.0;
-    private static final double AXE_IMPACT_RADIUS = 5.5;
+    private static final double AXE_IMPACT_RADIUS = 10.5;
     private static final double AXE_IMPACT_DAMAGE = 36.0;
     private static final float AXE_EXPLOSION_POWER = 3.5f;
     private static final float AXE_SPIN_STEP = 0.45f;
     private static final double AXE_ARRIVE_RADIUS_SQ = 2.8 * 2.8;
-    private static final double AXE_SLAM_RADIUS = 6.5;
+    private static final double AXE_SLAM_RADIUS = 12.5;
     private static final double AXE_SLAM_DAMAGE = 48.0;
 
     // 신발 10강 5칸 이상 착지 충격파 + 상시 Shift 내리찍기
@@ -946,13 +946,13 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
                 tick++;
                 Player owner = Bukkit.getPlayer(playerId);
                 BukkitTask self = taskRef.get();
-                if (owner == null || !owner.isOnline() || tick > 80) {
+                if (owner == null || !owner.isOnline() || tick > 180) {
                     recallVerticalAxe(playerId, true);
                     if (self != null) self.cancel();
                     return;
                 }
 
-                Location next = cur.clone().add(dir.clone().multiply(1.45));
+                Location next = cur.clone().add(dir.clone().multiply(2.35));
                 if (!next.getBlock().isPassable() && next.getBlock().getType().isOccluding()) {
                     verticalAxeLocations.put(playerId, cur.clone());
                     owner.getWorld().playSound(cur, Sound.BLOCK_ANVIL_LAND, 0.7f, 1.35f);
@@ -980,7 +980,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
                     if (tick % 8 == 0) owner.getWorld().strikeLightningEffect(cur);
                 }
 
-                for (Entity e : owner.getWorld().getNearbyEntities(cur, 1.8, 1.8, 1.8)) {
+                for (Entity e : owner.getWorld().getNearbyEntities(cur, 3.6, 3.6, 3.6)) {
                     if (e instanceof LivingEntity target && !target.getUniqueId().equals(playerId)) {
                         target.damage(16.0 + getStars(axeItem) * 1.5, owner);
                     }
@@ -2116,4 +2116,4 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
 
     private void openEnchantGui(Player player, ItemStack handItem) {
         Inventory gui = Bukkit.createInventory(null, 27, ENCHANT_GUI_TITLE);
-        fillBorder(gui, Material.PURPLE_ST
+        fillBorder(gui, Material.PURPLE
