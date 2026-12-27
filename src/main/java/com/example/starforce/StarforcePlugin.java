@@ -150,7 +150,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     // 불토 추가 부활 & 방패 반사/수리
     private static final int EXTRA_REVIVE_LEVEL_COST = 10;
     private static final long EXTRA_REVIVE_PROMPT_TIMEOUT_TICKS = 600L;
-    private static final double TEN_STAR_SHIELD_REFLECT_RATIO = 0.50;
+    private static final double TEN_STAR_SHIELD_REFLECT_RATIO = 0.80;
     private static final int SHIELD_REPAIR_LEVEL_COST = 1;
     private static final long SHIELD_REPAIR_PROMPT_TIMEOUT_TICKS = 600L;
 
@@ -1032,27 +1032,14 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private void dashTowardThrownAxe(Player player, Location targetLoc) {
         UUID playerId = player.getUniqueId();
         Location from = player.getLocation();
-        double dist = from.distance(targetLoc);
 
         axeDashPendingRecall.add(playerId);
         axeWarpFallImmune.add(playerId);
 
-        if (dist > 36.0) {
-            Location safe = targetLoc.clone().add(0, 0.6, 0);
-            safe.setYaw(from.getYaw());
-            safe.setPitch(from.getPitch());
-            player.teleport(safe);
-        } else {
-            Vector toAxe = targetLoc.toVector().subtract(from.toVector());
-            if (toAxe.lengthSquared() > 1e-4) {
-                double speed = Math.min(3.6, Math.max(1.9, toAxe.length() * 0.35));
-                Vector vel = toAxe.normalize().multiply(speed);
-                vel.setY(Math.max(0.48, vel.getY() + 0.28));
-                player.setVelocity(vel);
-            }
-        }
+        // 급류(Riptide)처럼 우클릭 시 도끼 방향으로 강하게 돌진
+        player.getWorld().playSound(from, Sound.ITEM_TRIDENT_RIPTIDE_3, 1.1f, 1.15f);
+        player.getWorld().spawnParticle(Particle.SWEEP_ATTACK, from.clone().add(0, 1.0, 0), 3, 0.4, 0.2, 0.4, 0.05);
 
-        player.getWorld().playSound(from, Sound.ENTITY_ENDERMAN_TELEPORT, 0.9f, 1.35f);
         BukkitTask old = axeArriveWatchTasks.remove(playerId);
         if (old != null) old.cancel();
 
@@ -1064,20 +1051,32 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 ticks++;
                 Player owner = Bukkit.getPlayer(playerId);
                 Location axeLoc = verticalAxeLocations.get(playerId);
-                if (owner == null || !owner.isOnline() || !axeDashPendingRecall.contains(playerId) || axeLoc == null || ticks > 70) {
+                if (owner == null || !owner.isOnline() || !axeDashPendingRecall.contains(playerId) || axeLoc == null || ticks > 50) {
                     stopAxeArriveWatcher(playerId);
                     return;
                 }
                 if (!owner.getWorld().equals(axeLoc.getWorld())) return;
 
-                if (owner.getLocation().distanceSquared(axeLoc) <= AXE_ARRIVE_RADIUS_SQ || ticks >= 35) {
+                Location cur = owner.getLocation();
+                Vector toAxe = axeLoc.toVector().subtract(cur.toVector());
+                double distSq = toAxe.lengthSquared();
+
+                if (distSq <= AXE_ARRIVE_RADIUS_SQ || ticks >= 28) {
                     stopAxeArriveWatcher(playerId);
                     recallVerticalAxe(playerId, true);
                     triggerAxeSlam(owner, owner.getLocation());
-                    Vector dashVel = owner.getLocation().getDirection().normalize().multiply(1.35);
-                    dashVel.setY(Math.max(0.32, dashVel.getY() + 0.18));
-                    owner.setVelocity(dashVel);
+                    Vector finishVel = owner.getLocation().getDirection().normalize().multiply(1.1);
+                    finishVel.setY(Math.max(0.25, finishVel.getY() + 0.12));
+                    owner.setVelocity(finishVel);
+                    return;
                 }
+
+                // 매 틱 급류처럼 도끼를 향해 가속 추격
+                Vector pull = toAxe.normalize().multiply(2.15);
+                pull.setY(Math.max(pull.getY(), 0.22));
+                owner.setVelocity(pull);
+                owner.getWorld().spawnParticle(Particle.CLOUD, cur.clone().add(0, 0.8, 0), 4, 0.25, 0.25, 0.25, 0.04);
+                owner.getWorld().spawnParticle(Particle.FLAME, cur.clone().add(0, 0.8, 0), 2, 0.2, 0.2, 0.2, 0.02);
             }
         }, 1L, 1L);
         axeArriveWatchTasks.put(playerId, watch);
@@ -1908,35 +1907,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     @EventHandler(ignoreCancelled = true)
     public void onShieldDamage(PlayerItemDamageEvent event) {
         if (event.getItem().getType() != Material.SHIELD) return;
-        Player player = event.getPlayer();
-        if (getEquippedTenStarShield(player) == null) return;
-        UUID uuid = player.getUniqueId();
-        if (shieldRepairConfirming.contains(uuid)) return;
-
-        // 자동 수리 금지: 항상 채팅으로 수락/거절 질문
-        BukkitTask prev = shieldRepairExpiryTasks.remove(uuid);
-        if (prev != null) prev.cancel();
-
-        UUID token = UUID.randomUUID();
-        shieldRepairPromptTokens.put(uuid, token);
-
-        Component msg = Component.text("[방패 10★] 내구도 수리에 레벨 " + SHIELD_REPAIR_LEVEL_COST + "을 소모할까요? ", NamedTextColor.GOLD)
-                .append(Component.text("[수락 (-1 LV)]", NamedTextColor.GREEN, TextDecoration.BOLD)
-                        .clickEvent(ClickEvent.runCommand("/sf repairshield yes")))
-                .append(Component.text("  "))
-                .append(Component.text("[거절]", NamedTextColor.RED, TextDecoration.BOLD)
-                        .clickEvent(ClickEvent.runCommand("/sf repairshield no")));
-        player.sendMessage(msg);
-
-        BukkitTask expiry = Bukkit.getScheduler().runTaskLater(this, () -> {
-            if (!shieldRepairPromptTokens.remove(uuid, token)) return;
-            shieldRepairExpiryTasks.remove(uuid);
-            Player online = Bukkit.getPlayer(uuid);
-            if (online != null && online.isOnline()) {
-                online.sendMessage(Component.text("[방패 10★] 30초가 지나 수리 선택이 만료되었습니다.", NamedTextColor.GRAY));
-            }
-        }, SHIELD_REPAIR_PROMPT_TIMEOUT_TICKS);
-        shieldRepairExpiryTasks.put(uuid, expiry);
+        // 막을 때마다 자동으로 묻지 않고, 방패 우클릭 시에만 수리 여부를 질문합니다.
     }
 
     private void confirmShieldRepair(Player player, boolean accept) {
@@ -2668,7 +2639,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             if (stars > 0) tenStarLines.add(ChatColor.AQUA + "분광화살 강화 +" + stars + " (호밍/폭발 배율 상승)");
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: 초월 분광화살(9발 유도/폭발)");
         } else if (type == Material.SHIELD) {
-            if (stars >= MAX_STARS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 쿨타임 제거 · 50% 반사 · 수리 질문 프롬프트");
+            if (stars >= MAX_STARS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 쿨타임 제거 · 80% 반사 · 우클릭 수리 질문");
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: " + getTranscendDescription(type));
         } else if (type == Material.TOTEM_OF_UNDYING) {
             if (stars >= MAX_STARS) {
