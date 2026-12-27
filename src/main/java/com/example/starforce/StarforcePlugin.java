@@ -46,6 +46,7 @@ import org.bukkit.event.entity.EntityShootBowEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerItemCooldownEvent;
 import org.bukkit.event.player.PlayerItemDamageEvent;
 import org.bukkit.event.player.PlayerItemHeldEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
@@ -234,6 +235,19 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final double ENDER_PEARL_SONIC_REFLECT_DAMAGE = 12.0;
     private final Set<UUID> enderPearlShieldActive = ConcurrentHashMap.newKeySet();
 
+    // 근두운 (구름 타기 비행 + 낙하 면역)
+    private final Set<UUID> nimbusActivePlayers = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> nimbusFallImmune = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, BukkitTask> nimbusTasks = new ConcurrentHashMap<>();
+    private final Map<UUID, Float> nimbusPreviousFlySpeed = new ConcurrentHashMap<>();
+    private NamespacedKey nimbusItemKey;
+    private NamespacedKey magicBookKey;
+    private NamespacedKey consumableEmpoweredKey;
+    private NamespacedKey guideBookKey;
+    private final Set<UUID> empoweredNimbusPlayers = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> empoweredEnderShieldPlayers = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> pendingEmpoweredMeteorPlayers = ConcurrentHashMap.newKeySet();
+
     private record ActiveAxeThrow(ItemDisplay display, BukkitTask task, ItemStack snapshot, int slot) {}
     private record ActiveVerticalAxe(ItemStack item, int slot, ItemDisplay display, BukkitTask task) {}
     private record ActiveYonduArrow(ItemStack bow, int slot, ItemDisplay display, BukkitTask task) {}
@@ -262,6 +276,10 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         this.explosiveArrowKey = new NamespacedKey(this, "explosive_arrow");
         this.tridentHitKey = new NamespacedKey(this, "trident_lightning_done");
         this.traderNpcKey = new NamespacedKey(this, "starforce_trader_npc");
+        this.nimbusItemKey = new NamespacedKey(this, "nimbus_cloud_item");
+        this.magicBookKey = new NamespacedKey(this, "sf_magic_book");
+        this.consumableEmpoweredKey = new NamespacedKey(this, "sf_consumable_empowered");
+        this.guideBookKey = new NamespacedKey(this, "sf_guide_book_received");
 
         Objects.requireNonNull(getCommand("sf")).setExecutor(this);
         Objects.requireNonNull(getCommand("sf")).setTabCompleter(this);
@@ -393,6 +411,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                     }
                 }
 
+                clearShieldCooldownIfMax(player);
                 syncJumpFlightPermission(player);
             }
         }, 20L, 20L);
@@ -408,6 +427,16 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         axeArriveWatchTasks.values().forEach(BukkitTask::cancel);
         extraReviveExpiryTasks.values().forEach(BukkitTask::cancel);
         shieldRepairExpiryTasks.values().forEach(BukkitTask::cancel);
+        nimbusTasks.values().forEach(BukkitTask::cancel);
+        nimbusTasks.clear();
+        nimbusActivePlayers.clear();
+        for (Map.Entry<UUID, Float> entry : nimbusPreviousFlySpeed.entrySet()) {
+            Player p = Bukkit.getPlayer(entry.getKey());
+            if (p != null && p.isOnline()) {
+                p.setFlySpeed(Math.max(-1.0f, Math.min(1.0f, entry.getValue())));
+            }
+        }
+        nimbusPreviousFlySpeed.clear();
     }
 
     private void syncHelmetNightVision(Player player) {
@@ -653,6 +682,20 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1f, 1.25f);
             player.getWorld().strikeLightningEffect(player.getLocation());
             player.sendMessage(ChatColor.AQUA + "10★ 초월 완료! (" + getTranscendDescription(item.getType()) + ")");
+            return true;
+        }
+
+        if (args[0].equalsIgnoreCase("guide")) {
+            giveGuideBook(player, true);
+            player.playSound(player.getLocation(), Sound.ITEM_BOOK_PAGE_TURN, 1.0f, 1.1f);
+            return true;
+        }
+
+        if (args[0].equalsIgnoreCase("nimbus") || args[0].equalsIgnoreCase("cloud") || args[0].equalsIgnoreCase("gundoon")) {
+            ItemStack cloud = createNimbusCloudItem(1);
+            player.getInventory().addItem(cloud);
+            player.playSound(player.getLocation(), Sound.ENTITY_PHANTOM_FLAP, 1.0f, 1.2f);
+            player.sendMessage(ChatColor.AQUA + "[근두운] 근두운 아이템이 지급되었습니다! 우클릭으로 탑승/해제하세요.");
             return true;
         }
 
@@ -1403,10 +1446,19 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }, 20L);
 
         ItemStack spectralStack = findSpectralArrowStack(player);
+        boolean spectralEmpowered = isConsumableEmpowered(spectralStack);
+        if (spectralStack != null && spectralEmpowered) {
+            if (spectralStack.getAmount() <= 1) {
+                spectralStack.setType(Material.AIR);
+            } else {
+                spectralStack.setAmount(spectralStack.getAmount() - 1);
+            }
+            player.updateInventory();
+        }
         int spectralStars = getStars(spectralStack);
-        boolean spectralTranscended = isTranscended(spectralStack);
+        boolean spectralTranscended = isTranscended(spectralStack) || spectralEmpowered;
         boolean bowTranscended = isTranscended(bow);
-        double yonduDamage = 3.5 + spectralStars * 0.4 + (spectralTranscended ? 1.5 : 0.0) + (bowTranscended ? 1.0 : 0.0);
+        double yonduDamage = 3.5 + spectralStars * 0.4 + (spectralTranscended ? 2.5 : 0.0) + (bowTranscended ? 1.0 : 0.0);
 
         ItemStack displayItem = (spectralStack != null) ? spectralStack.clone() : new ItemStack(Material.SPECTRAL_ARROW);
         displayItem.setAmount(1);
@@ -1506,11 +1558,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             player.playSound(player.getLocation(), YONDU_SOUND_KEY, 1.1f, 1.25f);
             ItemStack cur = player.getInventory().getItem(active.slot());
             if (cur == null || cur.getType().isAir()) {
-                player.getInventory().setItem(active.slot(), active.bow());
-            } else if (active.bow().getType() == Material.SPECTRAL_ARROW) {
-                ItemStack one = active.bow().clone();
-                one.setAmount(1);
-                player.getInventory().addItem(one);
+                if (active.bow().getType() != Material.SPECTRAL_ARROW || !isConsumableEmpowered(active.bow())) {
+                    player.getInventory().setItem(active.slot(), active.bow());
+                }
             }
             player.updateInventory();
             player.sendMessage(ChatColor.AQUA + "[유도 화살] 회수되었습니다!");
@@ -1762,7 +1812,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                         reflectingShieldDamage.add(defId);
                         try {
                             living.damage(reflected, defender);
-                            Bukkit.getScheduler().runTask(this, () -> defender.setCooldown(Material.SHIELD, 0));
+                            Bukkit.getScheduler().runTask(this, () -> clearShieldCooldownIfMax(defender));
                         } finally {
                             reflectingShieldDamage.remove(defId);
                         }
@@ -2002,8 +2052,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
         boolean hasBow = hasMaxStarBowInHand(player);
         boolean hasLegs = hasMaxStarLeggings(player);
-        boolean allow = hasBow || hasLegs;
-        if (!hasBow && player.isFlying()) {
+        boolean hasNimbus = nimbusActivePlayers.contains(player.getUniqueId());
+        boolean allow = hasBow || hasLegs || hasNimbus;
+        if (!hasBow && !hasNimbus && player.isFlying()) {
             player.setFlying(false);
         }
         if (player.getAllowFlight() != allow) {
@@ -2052,6 +2103,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         syncChestplateMaxHealth(p);
         syncJumpFlightPermission(p);
         syncHelmetNightVision(p);
+        clearShieldCooldownIfMax(p);
+        giveGuideBook(p, false);
     }
 
     @EventHandler(ignoreCancelled = true)
@@ -2275,6 +2328,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         Bukkit.getScheduler().runTask(this, () -> {
             syncJumpFlightPermission(player);
             tryTridentEquipBolt(player, next);
+            clearShieldCooldownIfMax(player);
         });
     }
 
@@ -2285,7 +2339,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             return;
         }
 
-        if (hasMaxStarBowInHand(player)) {
+        if (hasMaxStarBowInHand(player) || nimbusActivePlayers.contains(player.getUniqueId())) {
             return;
         }
 
@@ -2331,7 +2385,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
         if (cause == EntityDamageEvent.DamageCause.FALL) {
             UUID id = player.getUniqueId();
-            if (axeWarpFallImmune.remove(id) || bootAlwaysSlamFallImmune.remove(id)) {
+            if (axeWarpFallImmune.remove(id) || bootAlwaysSlamFallImmune.remove(id) || nimbusFallImmune.remove(id)) {
                 event.setCancelled(true);
                 return;
             }
@@ -2477,9 +2531,12 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }
     }
 
-    @EventHandler
+    @EventHandler(ignoreCancelled = true)
     public void onPickaxeBreak(BlockBreakEvent event) {
         Player player = event.getPlayer();
+        Block center = event.getBlock();
+        tryDropMagicBookFromStone(center);
+
         if (player.isSneaking() || player.getGameMode() == GameMode.CREATIVE) return;
         if (mining3x3.contains(player.getUniqueId())) return;
 
@@ -2487,7 +2544,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         if (!tool.getType().name().endsWith("_PICKAXE")) return;
         if (getStars(tool) < MAX_STARSSS) return;
 
-        Block center = event.getBlock();
         BlockFace face = player.getTargetBlockFace(6);
         if (face == null) face = BlockFace.UP;
 
@@ -2507,6 +2563,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                     if (mat.isAir() || mat == Material.BEDROCK || mat == Material.BARRIER || mat == Material.OBSIDIAN) continue;
                     if (mat.getHardness() < 0) continue;
 
+                    tryDropMagicBookFromStone(target);
                     target.breakNaturally(tool);
                 }
             }
@@ -2521,6 +2578,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         mining3x3.remove(id);
         helmetEffectsApplied.remove(id);
         enderPearlShieldActive.remove(id);
+        stopNimbusCloud(id);
         lastInfiniteJumpTimeMs.remove(id);
         lastNetherStarUseTimeMs.remove(id);
         lastSwordWaveTimeMs.remove(id);
@@ -2579,12 +2637,17 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         ItemStack offHandItem = player.getInventory().getItemInOffHand();
         Block block = event.getClickedBlock();
 
-        if (event.getHand() == EquipmentSlot.OFF_HAND) {
-            return;
-        }
         if (event.getHand() != EquipmentSlot.HAND) return;
 
-        if (block != null && isTargetEquipment(handItem.getType())) {
+        if (isNimbusCloudItem(handItem)) {
+            event.setCancelled(true);
+            event.setUseInteractedBlock(org.bukkit.event.Event.Result.DENY);
+            event.setUseItemInHand(org.bukkit.event.Event.Result.DENY);
+            toggleNimbusCloud(player);
+            return;
+        }
+
+        if (block != null && isTargetEquipment(handItem.getType()) && !activeVerticalAxes.containsKey(playerId)) {
             Material blockType = block.getType();
             if (blockType == Material.ENCHANTING_TABLE) {
                 event.setCancelled(true);
@@ -2633,9 +2696,12 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             player.updateInventory();
 
             enderPearlShieldActive.add(playerId);
+            if (isConsumableEmpowered(handItem)) {
+                empoweredEnderShieldPlayers.add(playerId);
+            }
             player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ENDERMAN_TELEPORT, 1.2f, 1.3f);
             player.getWorld().playSound(player.getLocation(), Sound.BLOCK_BEACON_ACTIVATE, 1.0f, 1.4f);
-            player.sendMessage(ChatColor.DARK_PURPLE + "[엔더 진주 10★] 소모되어 좌클릭할 때까지 방어막(음파 무효화·이동 판정)이 유지됩니다!");
+            player.sendMessage(ChatColor.DARK_PURPLE + "[엔더 진주] 소모되어 좌클릭할 때까지 방어막(음파 무효화·이동 판정)이 유지됩니다!");
             return;
         }
 
@@ -2664,9 +2730,18 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 baseTarget.add(backOffset.normalize().multiply(3.5));
             }
             int stars = getStars(handItem);
-            boolean transcended = isTranscended(handItem);
-            launchScaledMeteor(player, baseTarget, stars, transcended);
-            player.sendMessage(ChatColor.GOLD + (transcended ? "[초월 별] 초대형 메테오 + 번개 낙하!" : "[별 " + stars + "★] 메테오 + 번개 낙하!"));
+            boolean empowered = isConsumableEmpowered(handItem);
+            boolean transcended = isTranscended(handItem) || empowered;
+            if (empowered) {
+                if (handItem.getAmount() <= 1) {
+                    player.getInventory().setItemInMainHand(new ItemStack(Material.AIR));
+                } else {
+                    handItem.setAmount(handItem.getAmount() - 1);
+                }
+                player.updateInventory();
+            }
+            launchScaledMeteor(player, baseTarget, Math.max(stars, empowered ? MAX_STARSSS : stars), transcended);
+            player.sendMessage(ChatColor.GOLD + (transcended ? "[초월/각성 별] 초대형 메테오 + 번개 낙하!" : "[별 " + stars + "★] 메테오 + 번개 낙하!"));
             return;
         }
 
@@ -2697,11 +2772,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 && axeLoc.getWorld() != null && axeLoc.getWorld().equals(player.getWorld())
                 && !axeDashPendingRecall.contains(playerId)) {
             event.setCancelled(true);
-            if (verticalAxeEmbedded.contains(playerId)) {
-                dashTowardThrownAxe(player, axeLoc);
-            } else {
-                dashTowardThrownAxe(player, axeLoc);
-            }
+            event.setUseInteractedBlock(org.bukkit.event.Event.Result.DENY);
+            event.setUseItemInHand(org.bukkit.event.Event.Result.DENY);
+            dashTowardThrownAxe(player, axeLoc);
             return;
         }
 
@@ -2901,6 +2974,27 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         String title = event.getView().getTitle();
         if (!title.equals(ENCHANT_GUI_TITLE) && !title.equals(ENHANCE_GUI_TITLE) && !title.equals(TRANSCEND_GUI_TITLE)) {
             if (event.getWhoClicked() instanceof Player player) {
+                ItemStack cursor = event.getCursor();
+                ItemStack current = event.getCurrentItem();
+                if (isMagicBookItem(cursor) && isConsumableBookTarget(current)) {
+                    event.setCancelled(true);
+                    ItemStack upgraded = current.clone();
+                    setConsumableEmpowered(upgraded, true);
+                    event.setCurrentItem(upgraded);
+
+                    int left = cursor.getAmount() - 1;
+                    if (left <= 0) {
+                        player.setItemOnCursor(null);
+                    } else {
+                        ItemStack nextCursor = cursor.clone();
+                        nextCursor.setAmount(left);
+                        player.setItemOnCursor(nextCursor);
+                    }
+                    player.updateInventory();
+                    player.playSound(player.getLocation(), Sound.BLOCK_ENCHANTMENT_TABLE_USE, 1.0f, 1.35f);
+                    player.sendMessage(ChatColor.LIGHT_PURPLE + "[마법서] 1개를 소모해 " + current.getType().name() + "에 각성 능력을 부여했습니다!");
+                    return;
+                }
                 Bukkit.getScheduler().runTask(this, () -> {
                     syncChestplateMaxHealth(player);
                     syncJumpFlightPermission(player);
@@ -3103,13 +3197,36 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     }
 
     private ItemStack getEquippedShield(Player player) {
-        ItemStack main = player.getInventory().getItemInMainHand();
-        return main.getType() == Material.SHIELD ? main : null;
+        PlayerInventory inv = player.getInventory();
+        ItemStack main = inv.getItemInMainHand();
+        if (main.getType() == Material.SHIELD) return main;
+        ItemStack off = inv.getItemInOffHand();
+        return off.getType() == Material.SHIELD ? off : null;
     }
 
     private ItemStack getEquippedTenStarShield(Player player) {
-        ItemStack shield = getEquippedShield(player);
-        return (shield != null && getStars(shield) >= MAX_STARSSS) ? shield : null;
+        PlayerInventory inv = player.getInventory();
+        ItemStack main = inv.getItemInMainHand();
+        if (main.getType() == Material.SHIELD && getStars(main) >= MAX_STARSSS) return main;
+        ItemStack off = inv.getItemInOffHand();
+        if (off.getType() == Material.SHIELD && getStars(off) >= MAX_STARSSS) return off;
+        return null;
+    }
+
+    private void clearShieldCooldownIfMax(Player player) {
+        if (getEquippedTenStarShield(player) != null) {
+            player.setCooldown(Material.SHIELD, 0);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onShieldCooldownStart(PlayerItemCooldownEvent event) {
+        if (event.getType() != Material.SHIELD) return;
+        Player player = event.getPlayer();
+        if (getEquippedTenStarShield(player) != null) {
+            event.setCancelled(true);
+            Bukkit.getScheduler().runTask(this, () -> player.setCooldown(Material.SHIELD, 0));
+        }
     }
 
     private int getEnchantLines(ItemStack item) {
@@ -3261,6 +3378,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             }
         }
 
+        if (type == Material.NETHER_STAR) {
+            meta.setMaxStackSize(64);
+        }
         meta.setLore(lore);
         item.setItemMeta(meta);
     }
@@ -3279,7 +3399,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (!command.getName().equalsIgnoreCase("sf")) return Collections.emptyList();
         if (args.length == 1) {
-            return filterPrefix(List.of("give", "max", "setstar", "transcend", "maxtranscend", "npc", "remove", "info", "revive", "repairshield", "meteor"), args[0]);
+            return filterPrefix(List.of("give", "max", "setstar", "transcend", "maxtranscend", "npc", "remove", "info", "revive", "repairshield", "meteor", "nimbus", "cloud"), args[0]);
         }
         if (args.length == 2) {
             return switch (args[0].toLowerCase(Locale.ROOT)) {
@@ -3306,7 +3426,198 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         return result;
     }
 
-    // === v29 Effect Overrides ===
+    // === 근두운 (Nimbus Cloud) ===
+    private ItemStack createNimbusCloudItem(int amount) {
+        ItemStack item = new ItemStack(Material.WHITE_WOOL, amount);
+        ItemMeta meta = item.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName(ChatColor.AQUA + "근두운");
+            meta.setLore(List.of(
+                    ChatColor.WHITE + "우클릭으로 구름에 탑승하거나 해제합니다.",
+                    ChatColor.GRAY + "탑승 중 자유 비행 · 황금/구름 트레일 · 해제 시 낙하 면역",
+                    ChatColor.YELLOW + "시선을 향한 방향으로 부드럽게 가속합니다."
+            ));
+            meta.getPersistentDataContainer().set(nimbusItemKey, PersistentDataType.BYTE, (byte) 1);
+            item.setItemMeta(meta);
+        }
+        return item;
+    }
+
+    private boolean isNimbusCloudItem(ItemStack item) {
+        if (item == null || !item.hasItemMeta()) return false;
+        Byte tag = item.getItemMeta().getPersistentDataContainer().get(nimbusItemKey, PersistentDataType.BYTE);
+        return tag != null && tag == (byte) 1;
+    }
+
+    private void toggleNimbusCloud(Player player) {
+        UUID id = player.getUniqueId();
+        if (nimbusActivePlayers.contains(id)) {
+            stopNimbusCloud(id);
+            nimbusFallImmune.add(id);
+            player.getWorld().playSound(player.getLocation(), Sound.ENTITY_WIND_CHARGE_WIND_BURST, 0.9f, 0.85f);
+            player.sendMessage(ChatColor.GRAY + "[근두운] 구름에서 내렸습니다. (착지 낙하 면역)");
+            return;
+        }
+
+        nimbusPreviousFlySpeed.putIfAbsent(id, player.getFlySpeed());
+        float boostedSpeed = Math.min(1.0f, Math.max(0.1f, player.getFlySpeed()) * 3.0f);
+
+        ItemStack held = player.getInventory().getItemInMainHand();
+        if (isNimbusCloudItem(held) && isConsumableEmpowered(held)) {
+            empoweredNimbusPlayers.add(id);
+            if (held.getAmount() <= 1) {
+                player.getInventory().setItemInMainHand(new ItemStack(Material.AIR));
+            } else {
+                held.setAmount(held.getAmount() - 1);
+            }
+            player.updateInventory();
+        }
+        nimbusActivePlayers.add(id);
+        nimbusFallImmune.add(id);
+        player.setAllowFlight(true);
+        player.setFlySpeed(boostedSpeed);
+        player.setFlying(true);
+        player.setFallDistance(0f);
+        player.getWorld().playSound(player.getLocation(), Sound.ENTITY_WIND_CHARGE_WIND_BURST, 1.0f, 1.25f);
+        player.getWorld().spawnParticle(Particle.CLOUD, player.getLocation(), 24, 0.65, 0.25, 0.65, 0.06);
+        player.sendMessage(ChatColor.AQUA + "[근두운] 구름에 탑승했습니다! (비행 속도 3배 · 다시 우클릭하면 해제)");
+
+        BukkitTask old = nimbusTasks.remove(id);
+        if (old != null) old.cancel();
+
+        BukkitTask task = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            Player p = Bukkit.getPlayer(id);
+            if (p == null || !p.isOnline() || p.isDead() || !nimbusActivePlayers.contains(id)) {
+                stopNimbusCloud(id);
+                return;
+            }
+            p.setAllowFlight(true);
+            float baseSpeed = nimbusPreviousFlySpeed.getOrDefault(id, 0.1f);
+            p.setFlySpeed(Math.min(1.0f, Math.max(0.1f, baseSpeed) * 3.0f));
+            p.setFallDistance(0f);
+            Location under = p.getLocation().clone().add(0, -0.15, 0);
+            World w = p.getWorld();
+            w.spawnParticle(Particle.CLOUD, under, 12, 0.65, 0.08, 0.65, 0.03);
+            w.spawnParticle(Particle.END_ROD, under, 3, 0.35, 0.05, 0.35, 0.01);
+        }, 2L, 2L);
+        nimbusTasks.put(id, task);
+    }
+
+    private void stopNimbusCloud(UUID id) {
+        nimbusActivePlayers.remove(id);
+        BukkitTask task = nimbusTasks.remove(id);
+        if (task != null) task.cancel();
+        Float prevSpeed = nimbusPreviousFlySpeed.remove(id);
+        Player p = Bukkit.getPlayer(id);
+        if (p != null && p.isOnline()) {
+            if (prevSpeed != null) {
+                p.setFlySpeed(Math.max(-1.0f, Math.min(1.0f, prevSpeed)));
+            } else {
+                p.setFlySpeed(0.1f);
+            }
+            if (p.getGameMode() != GameMode.CREATIVE && p.getGameMode() != GameMode.SPECTATOR) {
+                if (!hasMaxStarBowInHand(p)) {
+                    p.setFlying(false);
+                }
+                syncJumpFlightPermission(p);
+            }
+        }
+    }
+
+    
+    private boolean isStoneType(Material mat) {
+        if (mat == null) return false;
+        String n = mat.name();
+        return n.equals("STONE")
+                || n.equals("COBBLESTONE")
+                || n.equals("MOSSY_COBBLESTONE")
+                || n.equals("SMOOTH_STONE")
+                || n.equals("DEEPSLATE")
+                || n.equals("COBBLED_DEEPSLATE")
+                || n.equals("GRANITE")
+                || n.equals("POLISHED_GRANITE")
+                || n.equals("DIORITE")
+                || n.equals("POLISHED_DIORITE")
+                || n.equals("ANDESITE")
+                || n.equals("POLISHED_ANDESITE")
+                || n.equals("TUFF")
+                || n.equals("CALCITE")
+                || n.equals("BASALT")
+                || n.equals("SMOOTH_BASALT")
+                || n.equals("BLACKSTONE")
+                || n.equals("SANDSTONE")
+                || n.equals("RED_SANDSTONE")
+                || n.equals("END_STONE");
+    }
+
+    private ItemStack createMagicBookItem(int amount) {
+        ItemStack book = new ItemStack(Material.ENCHANTED_BOOK, amount);
+        ItemMeta meta = book.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName(ChatColor.LIGHT_PURPLE + "각성 마법서");
+            meta.setLore(List.of(
+                    ChatColor.GRAY + "인벤토리에서 대상 소모품 위에 겹쳐 사용합니다.",
+                    ChatColor.AQUA + "대상: 네더의 별 · 발광(유도) 화살 · 근두운 · 엔더 진주 (불토 제외)",
+                    ChatColor.YELLOW + "1개 소모 시 소모품 능력 부여"
+            ));
+            meta.getPersistentDataContainer().set(magicBookKey, PersistentDataType.BYTE, (byte) 1);
+            book.setItemMeta(meta);
+        }
+        return book;
+    }
+
+    private boolean isMagicBookItem(ItemStack item) {
+        if (item == null || item.getType() != Material.ENCHANTED_BOOK || !item.hasItemMeta()) return false;
+        Byte tag = item.getItemMeta().getPersistentDataContainer().get(magicBookKey, PersistentDataType.BYTE);
+        return tag != null && tag == (byte) 1;
+    }
+
+    private boolean isConsumableBookTarget(ItemStack item) {
+        if (item == null || item.getType().isAir()) return false;
+        Material type = item.getType();
+        return type == Material.NETHER_STAR
+                || type == Material.SPECTRAL_ARROW
+                || type == Material.ENDER_PEARL
+                || isNimbusCloudItem(item);
+    }
+
+    private boolean isConsumableEmpowered(ItemStack item) {
+        if (item == null || !item.hasItemMeta()) return false;
+        Byte tag = item.getItemMeta().getPersistentDataContainer().get(consumableEmpoweredKey, PersistentDataType.BYTE);
+        return tag != null && tag == (byte) 1;
+    }
+
+    private void setConsumableEmpowered(ItemStack item, boolean enabled) {
+        if (item == null) return;
+        ItemMeta meta = item.getItemMeta();
+        if (meta == null) return;
+        if (enabled) {
+            meta.getPersistentDataContainer().set(consumableEmpoweredKey, PersistentDataType.BYTE, (byte) 1);
+            List<String> lore = meta.hasLore() ? new ArrayList<>(Objects.requireNonNull(meta.getLore())) : new ArrayList<>();
+            String tagLine = ChatColor.LIGHT_PURPLE + "[마법서 각성] 강화/소모 능력 부여됨";
+            if (!lore.contains(tagLine)) {
+                lore.add(tagLine);
+            }
+            meta.setLore(lore);
+        } else {
+            meta.getPersistentDataContainer().remove(consumableEmpoweredKey);
+        }
+        if (item.getType() == Material.NETHER_STAR) {
+            meta.setMaxStackSize(64);
+        }
+        item.setItemMeta(meta);
+    }
+
+    private void tryDropMagicBookFromStone(Block block) {
+        if (block == null || !isStoneType(block.getType())) return;
+        if (ThreadLocalRandom.current().nextDouble() < 0.01) {
+            World world = block.getWorld();
+            world.dropItemNaturally(block.getLocation().add(0.5, 0.5, 0.5), createMagicBookItem(1));
+            world.playSound(block.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.7f, 1.4f);
+        }
+    }
+
+    // === v34 Effect Overrides ===
     private final Map<UUID, Long> lastSwordWaveMs = new HashMap<>();
 
     private boolean canUseSwordWave(Player player) {
@@ -3326,4 +3637,60 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private double getStarTierMultiplier(int star) {
         return 1.0 + star * 0.1;
     }
+
+    private ItemStack createGuideBook() {
+        ItemStack book = new ItemStack(Material.WRITTEN_BOOK);
+        org.bukkit.inventory.meta.BookMeta meta = (org.bukkit.inventory.meta.BookMeta) book.getItemMeta();
+        if (meta != null) {
+            meta.setTitle("스타포스 가이드북");
+            meta.setAuthor("Starforce");
+            meta.setGeneration(org.bukkit.inventory.meta.BookMeta.Generation.ORIGINAL);
+            meta.addPage(
+                    "§6§l[스타포스 가이드 1/5]\n"
+                            + "§0• /sf info : 상태 확인\n"
+                            + "§0• /sf give <enchant|enhance|echo>\n"
+                            + "§0• /sf npc : 대장장이 소환\n"
+                            + "§0• /sf guide : 가이드북 재지급\n"
+                            + "§0• 마법부여대: 옵션 재설정(최대 5줄)\n"
+                            + "§0• 모루: 스타포스 강화(최대 10★)\n"
+                            + "§0• 대장장이 작업대: 초월(5%)",
+                    "§5§l[무기 10★ & 초월 2/5]\n"
+                            + "§0• 검: 흡혈 20%(초월 40%) + 24° 초승달 검기\n"
+                            + "§0• 도끼: 투척·돌진·강타(초월 낙뢰/폭발)\n"
+                            + "§0• 삼지창: 번개·감전·급류 대시\n"
+                            + "§0• 창: 초음파(40, 반경 7.0, 확률 패널티)\n"
+                            + "§0• 활: 활강·격자 폭발화살·유도화살",
+                    "§2§l[방어구 10★ & 초월 3/5]\n"
+                            + "§0• 투구: 야간투시·수중호흡·포화·정화\n"
+                            + "§0• 흉갑: 자동회복(초월 최대체력 100)\n"
+                            + "§0• 레깅스: 공중도약(초월 강화)\n"
+                            + "§0• 부츠: 낙하면역·Shift 내리찍기·번개충격파",
+                    "§1§l[특수장비 10★ 4/5]\n"
+                            + "§0• 방패: 쿨타임 제거·80% 반사·1LV 수리\n"
+                            + "§0• 불토: 사망 시 [수락(-10LV)/거절] 추가부활\n"
+                            + "§0• 엔더진주: 방어막·음파무효화(좌클릭 해제)\n"
+                            + "§0• 곡괭이: 3x3 범위 채굴(웅크림 1칸)",
+                    "§b§l[소모품·쿨타임 5/5]\n"
+                            + "§0• 네더의 별: 최대 64개 중첩, 우클릭 메테오(쿨타임 1분 유지)\n"
+                            + "§0• 근두운: 비행 3배·낙하 면역\n"
+                            + "§0• 각성 마법서: 돌 채굴 시 1% 드롭, 소모품 위에 겹쳐 각성"
+            );
+            book.setItemMeta(meta);
+        }
+        return book;
+    }
+
+    private void giveGuideBook(Player player, boolean force) {
+        if (player == null || !player.isOnline()) return;
+        Byte received = player.getPersistentDataContainer().get(guideBookKey, PersistentDataType.BYTE);
+        if (!force && received != null && received == (byte) 1) return;
+
+        player.getPersistentDataContainer().set(guideBookKey, PersistentDataType.BYTE, (byte) 1);
+        HashMap<Integer, ItemStack> overflow = player.getInventory().addItem(createGuideBook());
+        for (ItemStack extra : overflow.values()) {
+            player.getWorld().dropItemNaturally(player.getLocation(), extra);
+        }
+        player.sendMessage(ChatColor.AQUA + "[스타포스] 전체 규칙이 담긴 가이드북이 지급되었습니다.");
+    }
+
 }
