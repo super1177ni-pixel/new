@@ -1083,8 +1083,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                     verticalAxeLocations.put(playerId, cur.clone());
                     display.teleport(cur.clone());
                     triggerAxeImpactExplosion(owner, cur);
-                    owner.sendMessage(ChatColor.GOLD + "[작열 도끼] 박힘! 폭발 발생 · 약 5초 후 자동 회수(우클릭 시 즉시 회수).");
-                    return;
+                                        return;
                 }
 
                 cur = next;
@@ -1119,8 +1118,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         taskRef.set(task);
         axeDashPendingRecall.remove(playerId);
         activeVerticalAxes.put(playerId, new ActiveVerticalAxe(axeItem, slot, display, task));
-        player.sendMessage(ChatColor.AQUA + "[작열 도끼] 투척됨! 미착탄 우클릭=대시, 미착탄 방치=자동 회수, 박힘=폭발 후 ~5초 뒤 회수.");
-    }
+            }
 
     private void dashTowardThrownAxe(Player player, Location targetLoc) {
         UUID playerId = player.getUniqueId();
@@ -3308,7 +3306,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         return result;
     }
 
-    // === v28 Effect Overrides ===
+    // === v29 Effect Overrides ===
     private final Map<UUID, Long> lastSwordWaveMs = new HashMap<>();
 
     private boolean canUseSwordWave(Player player) {
