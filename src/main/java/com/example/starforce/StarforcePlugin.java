@@ -169,7 +169,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
 
     private NamespacedKey starKey;
     private NamespacedKey transcendKey;
-    private NamespacedKey transcendSigKey;
+    
     private NamespacedKey enchantLinesKey;
     private NamespacedKey totemChargesKey;
     private NamespacedKey scrollTypeKey;
@@ -240,7 +240,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
     public void onEnable() {
         this.starKey = new NamespacedKey(this, "starforce_level");
         this.transcendKey = new NamespacedKey(this, "sf_transcend");
-        this.transcendSigKey = new NamespacedKey(this, "sf_transcend_sig");
+        this.
         this.enchantLinesKey = new NamespacedKey(this, "enchant_lines");
         this.totemChargesKey = new NamespacedKey(this, "totem_revive_charges");
         this.scrollTypeKey = new NamespacedKey(this, "scroll_type");
@@ -482,7 +482,22 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             stackedAny = true;
         }
         if (stackedAny) {
-            player.sendMessage(ChatColor.GOLD + "[불토 10★] 레벨업으로 부활 스택이 +1 적립되었습니다!");
+            player.sendMessage(ChatColor.GOLD + "[불토 10★] 레벨업 감지: 추가 부활을 사용하려면 사망 시 채팅 [수락/거절]을 선택하세요.");
+        }
+        ItemStack shield = getEquippedTenStarShield(player);
+        if (shield != null && shield.getItemMeta() instanceof Damageable dmg && dmg.getDamage() > 0) {
+            if (!shieldRepairPromptTokens.containsKey(player.getUniqueId())) {
+                UUID uuid = player.getUniqueId();
+                UUID token = UUID.randomUUID();
+                shieldRepairPromptTokens.put(uuid, token);
+                Component msg = Component.text("[방패 10★] 레벨 " + SHIELD_REPAIR_LEVEL_COST + "을 소모해 내구도를 수리할까요? ", NamedTextColor.GOLD)
+                        .append(Component.text("[수락 (-1 LV)]", NamedTextColor.GREEN, TextDecoration.BOLD)
+                                .clickEvent(ClickEvent.runCommand("/sf repairshield yes")))
+                        .append(Component.text("  "))
+                        .append(Component.text("[거절]", NamedTextColor.RED, TextDecoration.BOLD)
+                                .clickEvent(ClickEvent.runCommand("/sf repairshield no")));
+                player.sendMessage(msg);
+            }
         }
     }
 
@@ -517,8 +532,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             player.sendMessage(ChatColor.AQUA + "현재 스타포스: " + "★".repeat(stars) + "☆".repeat(MAX_STARS - stars) + " (" + stars + "/" + MAX_STARS + ")");
             player.sendMessage(ChatColor.LIGHT_PURPLE + "현재 인챈트 줄 수: " + lines + "줄 / 최대 " + MAX_ENCHANT_LINES + "줄");
             if (isTranscended(item)) {
-                String sig = getTranscendSignature(item);
-                player.sendMessage(ChatColor.DARK_AQUA + "초월 여부: 초월 완료" + (sig != null ? " · " + sig : ""));
+                player.sendMessage(ChatColor.DARK_AQUA + "초월 여부: 초월 완료");
                 player.sendMessage(ChatColor.AQUA + "초월 설명: " + getTranscendDescription(item.getType()));
             } else {
                 player.sendMessage(ChatColor.DARK_AQUA + "초월 여부: 미초월");
@@ -569,8 +583,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
 
         if (args[0].equalsIgnoreCase("transcend")) {
             ItemStack item = player.getInventory().getItemInMainHand();
-            String sig = joinSignatureArgs(args, 1, player.getName());
-            attemptTranscend(player, player.getInventory().getHeldItemSlot(), item, sig);
+            attemptTranscend(player, player.getInventory().getHeldItemSlot(), item, "");
             return true;
         }
 
@@ -580,10 +593,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
                 player.sendMessage(ChatColor.RED + "손에 강화/초월할 장비를 들어주세요.");
                 return true;
             }
-            String sig = joinSignatureArgs(args, 1, player.getName());
             setStarsAndStats(item, MAX_STARS);
             setTranscended(item, true);
-            setTranscendSignature(item, formatSignature(player.getName(), sig));
             refreshLore(item);
             player.getInventory().setItemInMainHand(item);
             syncChestplateMaxHealth(player);
@@ -591,7 +602,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             syncHelmetNightVision(player);
             player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1f, 1.25f);
             player.getWorld().strikeLightningEffect(player.getLocation());
-            player.sendMessage(ChatColor.AQUA + "10★ 초월 완료! (" + getTranscendSignature(item) + " · " + getTranscendDescription(item.getType()) + ")");
+            player.sendMessage(ChatColor.AQUA + "10★ 초월 완료! (" + getTranscendDescription(item.getType()) + ")");
             return true;
         }
 
@@ -666,8 +677,17 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
     private String getTranscendDescription(Material type) {
         String name = type.name();
         if (name.endsWith("_SWORD")) return "40% 흡혈 + 24° 초승달 검기(타격/우클릭)";
-        if (name.endsWith("_CHESTPLATE")) return "최대 체력 100(하트 50개) + 자동 회복";
         if (name.endsWith("_AXE")) return "투척 번개 낙뢰 + 화염 내리찍기/폭발 강화";
+        if (name.equals("MACE")) return "철퇴 공격력·공격속도 대폭 강화";
+        if (type == Material.TRIDENT) return "번개(30) · 궤적 감전(16) · 투척/귀환 낙뢰 강화";
+        if (isPlainSpear(type)) return "워든 초음파(40, 반경 7.0) 위력 강화";
+        if (type == Material.BOW) return "13발 폭발 화살 발사";
+        if (type == Material.SPECTRAL_ARROW) return "발광 화살(유도/폭발) 피해·범위 강화";
+        if (type == Material.SHIELD) return "쿨타임 제거 · 반사 강화 · 수리 확인 질문";
+        if (type == Material.TOTEM_OF_UNDYING) return "부활 시 10LV 추가 부활 수락/거절 질문";
+        if (name.endsWith("_PICKAXE")) return "3x3 범위 채굴 · 채굴 효율 강화";
+        if (name.endsWith("_HELMET")) return "항시 야간투시 · 수중호흡 · 포화 · 디버프 해제";
+        if (name.endsWith("_CHESTPLATE")) return "최대 체력 100(하트 50개) + 자동 회복";
         if (name.endsWith("_LEGGINGS")) return "무한 점프 도약 강화 · 방어/넉백 추가 상승";
         if (name.endsWith("_BOOTS")) return "초월 질주 · 광역 번개 충격파 강화";
         return "초월 각성 효과 적용";
@@ -1315,6 +1335,24 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
                     extra.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
                 }
             }
+            if (transcendedBow) {
+                double outerSpread = Math.toRadians(11.0);
+                int[][] outerOffsets = {{0, 2}, {0, -2}, {2, 0}, {-2, 0}};
+                for (int[] o : outerOffsets) {
+                    Vector dir = forward.clone()
+                            .add(right.clone().multiply(Math.tan(outerSpread) * (o[0] / 2.0)))
+                            .add(up.clone().multiply(Math.tan(outerSpread) * (o[1] / 2.0)))
+                            .normalize()
+                            .multiply(speed);
+
+                    Arrow extra = player.launchProjectile(Arrow.class, dir);
+                    extra.setDamage(totalArrowDamage * 1.35);
+                    extra.setCritical(originalArrow.isCritical());
+                    extra.setFireTicks(originalArrow.getFireTicks() + 80);
+                    extra.setPickupStatus(AbstractArrow.PickupStatus.CREATIVE_ONLY);
+                    extra.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
+                }
+            }
         }
     }
 
@@ -1629,12 +1667,14 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             return;
         }
 
-        boolean allow = hasMaxStarAxeInHand(player) || hasMaxStarLeggings(player);
+        boolean hasAxe = hasMaxStarAxeInHand(player);
+        boolean hasLegs = hasMaxStarLeggings(player);
+        boolean allow = hasAxe || hasLegs;
+        if (!hasAxe && player.isFlying()) {
+            player.setFlying(false);
+        }
         if (player.getAllowFlight() != allow) {
             player.setAllowFlight(allow);
-        }
-        if (!allow && player.isFlying()) {
-            player.setFlying(false);
         }
     }
 
@@ -2029,9 +2069,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             }
             return;
         }
-        if (handItem.getType() == Material.BOW && player.isSneaking()) {
+        if (handItem.getType() == Material.SPECTRAL_ARROW || (handItem.getType() == Material.BOW && player.isSneaking())) {
             if (lastYonduTick == null || lastYonduTick != currentTick) {
-                consumeOneSpectralArrow(player);
+                if (handItem.getType() == Material.BOW) consumeOneSpectralArrow(player);
                 event.setCancelled(true);
                 lastYonduToggleTick.put(playerId, currentTick);
                 launchYonduArrow(player, handItem, player.getInventory().getHeldItemSlot());
@@ -2468,7 +2508,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
 
         meta.getPersistentDataContainer().set(starKey, PersistentDataType.INTEGER, stars);
         boolean transcended = isTranscended(item);
-        String signature = getTranscendSignature(item);
+        String signature = null;
 
         List<String> lore = meta.hasLore() ? new ArrayList<>(Objects.requireNonNull(meta.getLore())) : new ArrayList<>();
         lore.removeIf(line -> line.startsWith(ChatColor.GOLD + "스타포스:")
@@ -2511,8 +2551,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
             }
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: " + getTranscendDescription(type));
         } else if (type == Material.BOW) {
-            if (stars >= MAX_STARS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 3x3 폭발 화살(9발) + 욘두 발광화살(30s)");
-            if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: 초월 9발 연사/폭발 화살 + " + getTranscendDescription(type));
+            if (stars >= MAX_STARS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 3x3 폭발 화살(9발)");
+            if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: 13발 폭발 화살 발사");
         } else if (type == Material.SPECTRAL_ARROW) {
             if (stars > 0) tenStarLines.add(ChatColor.AQUA + "분광화살 강화 +" + stars + " (호밍/폭발 배율 상승)");
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: 초월 분광화살(9발 유도/폭발)");
