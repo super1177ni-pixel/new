@@ -240,7 +240,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, List
     public void onEnable() {
         this.starKey = new NamespacedKey(this, "starforce_level");
         this.transcendKey = new NamespacedKey(this, "sf_transcend");
-        this.
         this.enchantLinesKey = new NamespacedKey(this, "enchant_lines");
         this.totemChargesKey = new NamespacedKey(this, "totem_revive_charges");
         this.scrollTypeKey = new NamespacedKey(this, "scroll_type");
