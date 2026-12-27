@@ -644,6 +644,20 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             return true;
         }
 
+        if (args[0].equalsIgnoreCase("meteor")) {
+            RayTraceResult hit = player.getWorld().rayTraceBlocks(
+                    player.getEyeLocation(),
+                    player.getEyeLocation().getDirection(),
+                    80.0
+            );
+            Location target = (hit != null)
+                    ? hit.getHitPosition().toLocation(player.getWorld())
+                    : player.getLocation().add(player.getLocation().getDirection().normalize().multiply(20.0));
+            launchMeteor(player, target);
+            player.sendMessage(ChatColor.GOLD + "[메테오] 지정 위치로 메테오가 낙하합니다!");
+            return true;
+        }
+
         if (args[0].equalsIgnoreCase("repairshield") && args.length >= 2) {
             confirmShieldRepair(player, args[1].equalsIgnoreCase("yes"));
             return true;
@@ -1036,9 +1050,17 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         axeDashPendingRecall.add(playerId);
         axeWarpFallImmune.add(playerId);
 
-        // 급류(Riptide)처럼 우클릭 시 도끼 방향으로 강하게 돌진
-        player.getWorld().playSound(from, Sound.ITEM_TRIDENT_RIPTIDE_3, 1.1f, 1.15f);
-        player.getWorld().spawnParticle(Particle.SWEEP_ATTACK, from.clone().add(0, 1.0, 0), 3, 0.4, 0.2, 0.4, 0.05);
+        // 즉시 1차 급류 돌진
+        Vector initialToAxe = targetLoc.toVector().subtract(from.toVector());
+        if (initialToAxe.lengthSquared() > 1e-4) {
+            Vector kick = initialToAxe.normalize().multiply(2.4);
+            kick.setY(Math.max(kick.getY(), 0.45));
+            player.setVelocity(kick);
+        }
+
+        player.getWorld().playSound(from, Sound.ITEM_TRIDENT_RIPTIDE_3, 1.2f, 1.15f);
+        player.getWorld().spawnParticle(Particle.SWEEP_ATTACK, from.clone().add(0, 1.0, 0), 4, 0.5, 0.3, 0.5, 0.05);
+        player.getWorld().spawnParticle(Particle.FLAME, from.clone().add(0, 0.8, 0), 16, 0.4, 0.4, 0.4, 0.12);
 
         BukkitTask old = axeArriveWatchTasks.remove(playerId);
         if (old != null) old.cancel();
@@ -1051,7 +1073,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 ticks++;
                 Player owner = Bukkit.getPlayer(playerId);
                 Location axeLoc = verticalAxeLocations.get(playerId);
-                if (owner == null || !owner.isOnline() || !axeDashPendingRecall.contains(playerId) || axeLoc == null || ticks > 50) {
+                if (owner == null || !owner.isOnline() || !axeDashPendingRecall.contains(playerId) || axeLoc == null || ticks > 45) {
                     stopAxeArriveWatcher(playerId);
                     return;
                 }
@@ -1061,22 +1083,22 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 Vector toAxe = axeLoc.toVector().subtract(cur.toVector());
                 double distSq = toAxe.lengthSquared();
 
-                if (distSq <= AXE_ARRIVE_RADIUS_SQ || ticks >= 28) {
+                if (distSq <= AXE_ARRIVE_RADIUS_SQ || ticks >= 25) {
                     stopAxeArriveWatcher(playerId);
                     recallVerticalAxe(playerId, true);
                     triggerAxeSlam(owner, owner.getLocation());
                     Vector finishVel = owner.getLocation().getDirection().normalize().multiply(1.1);
-                    finishVel.setY(Math.max(0.25, finishVel.getY() + 0.12));
+                    finishVel.setY(Math.max(0.28, finishVel.getY() + 0.15));
                     owner.setVelocity(finishVel);
                     return;
                 }
 
-                // 매 틱 급류처럼 도끼를 향해 가속 추격
-                Vector pull = toAxe.normalize().multiply(2.15);
-                pull.setY(Math.max(pull.getY(), 0.22));
+                Vector pull = toAxe.normalize().multiply(2.35);
+                pull.setY(Math.max(pull.getY(), 0.25));
                 owner.setVelocity(pull);
+                owner.getWorld().spawnParticle(Particle.FLAME, cur.clone().add(0, 0.8, 0), 6, 0.3, 0.3, 0.3, 0.08);
                 owner.getWorld().spawnParticle(Particle.CLOUD, cur.clone().add(0, 0.8, 0), 4, 0.25, 0.25, 0.25, 0.04);
-                owner.getWorld().spawnParticle(Particle.FLAME, cur.clone().add(0, 0.8, 0), 2, 0.2, 0.2, 0.2, 0.02);
+                owner.getWorld().spawnParticle(Particle.FLAME, cur.clone().add(0, 0.8, 0), 3, 0.2, 0.2, 0.2, 0.02);
             }
         }, 1L, 1L);
         axeArriveWatchTasks.put(playerId, watch);
@@ -1296,7 +1318,13 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             ItemStack cur = player.getInventory().getItem(active.slot());
             if (cur == null || cur.getType().isAir()) {
                 player.getInventory().setItem(active.slot(), active.bow());
+            } else if (active.bow().getType() == Material.SPECTRAL_ARROW) {
+                ItemStack one = active.bow().clone();
+                one.setAmount(1);
+                player.getInventory().addItem(one);
             }
+            player.updateInventory();
+            player.sendMessage(ChatColor.AQUA + "[유도 화살] 회수되었습니다!");
         }
     }
 
@@ -1781,6 +1809,40 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         syncJumpFlightPermission(player);
     }
 
+    private void launchMeteor(Player caster, Location target) {
+        World world = target.getWorld();
+        if (world == null) return;
+
+        Location spawn = target.clone().add(0, 38.0, 0);
+        org.bukkit.entity.LargeFireball meteor = world.spawn(spawn, org.bukkit.entity.LargeFireball.class, fb -> {
+            fb.setShooter(caster);
+            fb.setDirection(new Vector(0, -1.6, 0));
+            fb.setVelocity(new Vector(0, -1.6, 0));
+            fb.setYield(6.5f);
+            fb.setIsIncendiary(true);
+        });
+        world.playSound(spawn, Sound.ENTITY_ENDER_DRAGON_GROWL, 1.4f, 0.6f);
+
+        Bukkit.getScheduler().runTaskTimer(this, task -> {
+            if (meteor.isDead() || !meteor.isValid()) {
+                world.spawnParticle(Particle.EXPLOSION_EMITTER, target, 4, 2.0, 1.0, 2.0, 0.1);
+                world.spawnParticle(Particle.FLAME, target, 120, 4.0, 1.5, 4.0, 0.2);
+                world.playSound(target, Sound.ENTITY_GENERIC_EXPLODE, 1.8f, 0.6f);
+                for (Entity e : world.getNearbyEntities(target, 12.0, 12.0, 12.0)) {
+                    if (e instanceof LivingEntity living && !living.getUniqueId().equals(caster.getUniqueId())) {
+                        living.damage(55.0, caster);
+                        living.setFireTicks(160);
+                    }
+                }
+                task.cancel();
+                return;
+            }
+            Location cur = meteor.getLocation();
+            world.spawnParticle(Particle.FLAME, cur, 20, 0.8, 0.8, 0.8, 0.08);
+            world.spawnParticle(Particle.LARGE_SMOKE, cur, 10, 0.7, 0.7, 0.7, 0.04);
+        }, 1L, 1L);
+    }
+
     private void triggerBootsSlam(Player player, Location center) {
         long now = System.currentTimeMillis();
         long last = lastBootsSlamTimeMs.getOrDefault(player.getUniqueId(), 0L);
@@ -2064,7 +2126,10 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             }
             return;
         }
-        if (handItem.getType() == Material.SHIELD && getStars(handItem) >= MAX_STARS) {
+        ItemStack offHandItem = player.getInventory().getItemInOffHand();
+        boolean hasTenStarShield = (handItem.getType() == Material.SHIELD && getStars(handItem) >= MAX_STARS)
+                || (offHandItem.getType() == Material.SHIELD && getStars(offHandItem) >= MAX_STARS);
+        if (hasTenStarShield) {
             event.setCancelled(true);
             if (!shieldRepairPromptTokens.containsKey(playerId)) {
                 UUID token = UUID.randomUUID();
@@ -2079,32 +2144,19 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             }
             return;
         }
-        // 0-1) 네더의 별 10★ / 초월 우클릭 시 주변 대폭발 (실제 블록 파괴, 시전자 무적)
+        // 0-1) 네더의 별 10★ / 초월 우클릭 시 메테오 낙하 (기존 대폭발 기능 제거)
         if (handItem.getType() == Material.NETHER_STAR && getStars(handItem) >= MAX_STARS) {
             event.setCancelled(true);
-            boolean transcendedStar = isTranscended(handItem);
-            float power = transcendedStar ? NETHER_STAR_TRANSCEND_EXPLOSION_POWER : NETHER_STAR_EXPLOSION_POWER;
-            double radius = transcendedStar ? NETHER_STAR_TRANSCEND_DAMAGE_RADIUS : NETHER_STAR_DAMAGE_RADIUS;
-            Location loc = player.getLocation();
-            World world = loc.getWorld();
-            if (world != null) {
-                netherStarBlastImmune.add(playerId);
-                try {
-                    world.createExplosion(loc, power, transcendedStar, true, player);
-                    world.spawnParticle(Particle.EXPLOSION_EMITTER, loc, transcendedStar ? 5 : 3, 2.0, 1.0, 2.0, 0.1);
-                    if (transcendedStar) {
-                        world.spawnParticle(Particle.FLAME, loc, 120, 4.0, 1.5, 4.0, 0.2);
-                    }
-                    for (Entity e : world.getNearbyEntities(loc, radius, radius, radius)) {
-                        if (e instanceof LivingEntity target && !target.getUniqueId().equals(playerId)) {
-                            target.damage(transcendedStar ? 60.0 : 35.0, player);
-                            if (transcendedStar) target.setFireTicks(160);
-                        }
-                    }
-                } finally {
-                    Bukkit.getScheduler().runTaskLater(this, () -> netherStarBlastImmune.remove(playerId), 40L);
-                }
-            }
+            RayTraceResult hit = player.getWorld().rayTraceBlocks(
+                    player.getEyeLocation(),
+                    player.getEyeLocation().getDirection(),
+                    80.0
+            );
+            Location target = (hit != null)
+                    ? hit.getHitPosition().toLocation(player.getWorld())
+                    : player.getLocation().add(player.getLocation().getDirection().normalize().multiply(20.0));
+            launchMeteor(player, target);
+            player.sendMessage(ChatColor.GOLD + "[별 10★] 지정 위치로 메테오가 낙하합니다!");
             return;
         }
 
@@ -2648,8 +2700,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             }
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: " + getTranscendDescription(type));
         } else if (type == Material.NETHER_STAR) {
-            if (stars >= MAX_STARS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 우클릭 시 주변 대폭발 (실제 블록 파괴, 시전자 무적)");
-            if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: 초월 대폭발 (더 큰 범위 + 화염, 시전자 무적)");
+            if (stars >= MAX_STARS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 우클릭 시 지정 위치 메테오 낙하");
+            if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: 메테오 낙하 위력 강화");
         } else if (name.endsWith("_PICKAXE")) {
             addBonus(meta, "mining_efficiency", stars * 2.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "attack_damage", stars * 1.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
@@ -2706,7 +2758,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (!command.getName().equalsIgnoreCase("sf")) return Collections.emptyList();
         if (args.length == 1) {
-            return filterPrefix(List.of("give", "max", "setstar", "transcend", "maxtranscend", "npc", "remove", "info", "revive", "repairshield"), args[0]);
+            return filterPrefix(List.of("give", "max", "setstar", "transcend", "maxtranscend", "npc", "remove", "info", "revive", "repairshield", "meteor"), args[0]);
         }
         if (args.length == 2) {
             return switch (args[0].toLowerCase(Locale.ROOT)) {
