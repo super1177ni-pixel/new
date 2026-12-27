@@ -1143,7 +1143,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         if (world == null) return;
         ItemStack hand = player.getInventory().getItemInMainHand();
         boolean transcendedAxe = hand.getType().name().endsWith("_AXE") && isTranscended(hand);
-        double damage = transcendedAxe ? AXE_SLAM_DAMAGE * 1.35 : AXE_SLAM_DAMAGE;
+        double damage = transcended ? NETHER_STAR_TRANSCEND_DAMAGE : Math.max(NETHER_STAR_DAMAGE, stars * 12.0);
         double radius = transcendedAxe ? AXE_SLAM_RADIUS + 1.5 : AXE_SLAM_RADIUS;
 
         world.spawnParticle(Particle.EXPLOSION_EMITTER, center, 2, 0.35, 0.35, 0.35, 0.04);
@@ -1569,25 +1569,25 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         if (name.endsWith("_SWORD")) {
             double finalDamage = event.getFinalDamage();
             if (finalDamage > 0.0) {
+                Attribute maxHpAttr = attr("max_health");
+                double maxHp = (maxHpAttr != null && player.getAttribute(maxHpAttr) != null)
+                        ? Objects.requireNonNull(player.getAttribute(maxHpAttr)).getValue()
+                        : 20.0;
 
-            Attribute maxHpAttr = attr("max_health");
-            double maxHp = (maxHpAttr != null && player.getAttribute(maxHpAttr) != null)
-                    ? Objects.requireNonNull(player.getAttribute(maxHpAttr)).getValue()
-                    : 20.0;
-
-            double ratio = isTranscended(weapon) ? SWORD_TRANSCEND_LIFESTEAL_RATIO : SWORD_LIFESTEAL_RATIO;
-            if (!lifestealGuard.contains(player.getUniqueId()) && player.getHealth() < maxHp) {
-                lifestealGuard.add(player.getUniqueId());
-                try {
-                    double heal = finalDamage * ratio;
-                    player.setHealth(Math.min(maxHp, player.getHealth() + heal));
-                    player.getWorld().spawnParticle(Particle.HEART, player.getLocation().add(0, 1.5, 0), 2, 0.3, 0.2, 0.3, 0.01);
-                } finally {
-                    lifestealGuard.remove(player.getUniqueId());
+                double ratio = isTranscended(weapon) ? SWORD_TRANSCEND_LIFESTEAL_RATIO : SWORD_LIFESTEAL_RATIO;
+                if (!lifestealGuard.contains(player.getUniqueId()) && player.getHealth() < maxHp) {
+                    lifestealGuard.add(player.getUniqueId());
+                    try {
+                        double heal = finalDamage * ratio;
+                        player.setHealth(Math.min(maxHp, player.getHealth() + heal));
+                        player.getWorld().spawnParticle(Particle.HEART, player.getLocation().add(0, 1.5, 0), 2, 0.3, 0.2, 0.3, 0.01);
+                    } finally {
+                        lifestealGuard.remove(player.getUniqueId());
+                    }
                 }
-            }
-            if (isTranscended(weapon)) {
-                launchTranscendCrescentBarrage(player);
+                if (isTranscended(weapon)) {
+                    launchTranscendCrescentBarrage(player);
+                }
             }
             return;
         }
@@ -1888,7 +1888,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
         float yield = transcended ? 20.0f : Math.max(4.5f, 3.0f + stars * 0.9f);
         double radius = transcended ? 26.0 : Math.max(7.5, 6.0 + stars * 1.1);
-        double damage = transcendedAxe ? AXE_SLAM_DAMAGE * 1.35 : AXE_SLAM_DAMAGE;
+        double damage = transcended ? NETHER_STAR_TRANSCEND_DAMAGE : Math.max(NETHER_STAR_DAMAGE, stars * 12.0);
         int particles = transcended ? 360 : Math.max(70, 45 + stars * 15);
         float scale = transcended ? 6.5f : Math.min(4.2f, 1.6f + stars * 0.25f);
 
@@ -3055,7 +3055,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     }
 
     // === v13 Effect Overrides ===
-    private static final long SWORD_WAVE_COOLDOWN_MS = 350L;
     private final Map<UUID, Long> lastSwordWaveMs = new HashMap<>();
 
     private boolean canUseSwordWave(Player player) {
@@ -3104,7 +3103,3 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             if (e instanceof LivingEntity le && !e.equals(shooter)) {
                 le.damage(Math.max(1.0, getStarTierMultiplier(star) * 2.0), shooter);
             }
-        }
-    }
-}
-}
