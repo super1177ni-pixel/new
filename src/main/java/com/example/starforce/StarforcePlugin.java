@@ -90,7 +90,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final double SWORD_TRANSCEND_LIFESTEAL_RATIO = 0.40;
     private static final double TRANSCEND_SUCCESS_RATE = 0.05;
     private static final double CHESTPLATE_TRANSCEND_MAX_HP = 100.0;
-
+    private static final double MAGIC_BOOK_EMPOWER_RATE = 0.50;
     private static final double SPEAR_SONIC_RADIUS = 7.0;
     private static final double SPEAR_SONIC_DAMAGE = 40.0;
     private static final double TRIDENT_LIGHTNING_DAMAGE = 18.0;
@@ -101,24 +101,20 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final long SPEAR_RIGHT_CLICK_COOLDOWN_MS = 750L;
     private static final long TRIDENT_RIGHT_CLICK_COOLDOWN_MS = 750L;
     private static final long TRIDENT_RIPTIDE_DASH_COOLDOWN_MS = 900L;
-
     private static final long AXE_BOOMERANG_COOLDOWN_MS = 1300L;
     private static final double AXE_BOOMERANG_RANGE = 42.0;
     private static final double AXE_BOOMERANG_HIT_DAMAGE = 24.0;
     private static final double AXE_IMPACT_RADIUS = 10.5;
     private static final double AXE_IMPACT_DAMAGE = 36.0;
-    private static final float AXE_EXPLOSION_POWER = 3.5f;
     private static final float AXE_SPIN_STEP = 0.45f;
     private static final double AXE_ARRIVE_RADIUS_SQ = 2.8 * 2.8;
     private static final double AXE_SLAM_RADIUS = 12.5;
     private static final double AXE_FLAME_RADIUS = 9.5;
     private static final double AXE_SLAM_DAMAGE = 48.0;
-
     private static final double BOOTS_SLAM_MIN_FALL = 5.0;
     private static final double BOOTS_SLAM_RADIUS = 5.0;
     private static final double BOOTS_SLAM_DAMAGE = 26.0;
     private static final long BOOTS_SLAM_COOLDOWN_MS = 600L;
-
     private static final double BOW_DAMAGE_PER_STAR = 1.4;
     private static final double BOW_MIN_BASE_DAMAGE = 6.0;
     private static final float BOW_EXPLOSION_POWER = 2.6f;
@@ -130,7 +126,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final String YONDU_SOUND_KEY = "starforce:yondu_whistle";
     private static final double NETHER_STAR_DAMAGE = 60.0;
     private static final double NETHER_STAR_TRANSCEND_DAMAGE = 120.0;
-
     private static final int CRESCENT_WAVE_FAN_COUNT = 5;
     private static final int CRESCENT_WAVE_BURSTS = 2;
     private static final long CRESCENT_WAVE_BURST_DELAY_TICKS = 2L;
@@ -140,16 +135,13 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final double CRESCENT_WAVE_DAMAGE = 28.0;
     private static final double CRESCENT_WAVE_LIFESTEAL_RATIO = 0.40;
     private static final long SWORD_WAVE_COOLDOWN_MS = 450L;
-
     private static final int EXTRA_REVIVE_LEVEL_COST = 10;
     private static final long EXTRA_REVIVE_PROMPT_TIMEOUT_TICKS = 600L;
     private static final double TEN_STAR_SHIELD_REFLECT_RATIO = 0.80;
     private static final int SHIELD_REPAIR_LEVEL_COST = 1;
     private static final long SHIELD_REPAIR_PROMPT_TIMEOUT_TICKS = 600L;
-
     private static final long INFINITE_JUMP_COOLDOWN_MS = 160L;
     private static final long NETHER_STAR_COOLDOWN_MS = 60_000L;
-
     private static final List<PotionEffectType> HELMET_BAD_EFFECTS = List.of(
             PotionEffectType.POISON,
             PotionEffectType.WITHER,
@@ -161,11 +153,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             PotionEffectType.WEAKNESS,
             PotionEffectType.HUNGER
     );
-
     private static final String ENCHANT_GUI_TITLE = ChatColor.DARK_PURPLE + "마법부여대 - 옵션 재설정";
     private static final String ENHANCE_GUI_TITLE = ChatColor.DARK_GRAY + "모루 - 스타포스 강화";
     private static final String TRANSCEND_GUI_TITLE = ChatColor.DARK_AQUA + "대장장이 작업대 - 초월석 강화";
-
     private NamespacedKey starKey;
     private NamespacedKey transcendKey;
     private NamespacedKey transcendSigKey;
@@ -175,7 +165,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private NamespacedKey explosiveArrowKey;
     private NamespacedKey tridentHitKey;
     private NamespacedKey traderNpcKey;
-
     private final Set<UUID> mining3x3 = new HashSet<>();
     private final Set<UUID> helmetEffectsApplied = new HashSet<>();
     private final Map<UUID, Long> lastInfiniteJumpTimeMs = new HashMap<>();
@@ -193,34 +182,27 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private final Set<UUID> reflectingShieldDamage = new HashSet<>();
     private final Map<UUID, Set<UUID>> tridentFlightHitEntities = new HashMap<>();
     private final Map<UUID, ActiveAxeThrow> activeAxeThrows = new HashMap<>();
-
     private final Map<UUID, ActiveVerticalAxe> activeVerticalAxes = new ConcurrentHashMap<>();
     private final Map<UUID, Location> verticalAxeLocations = new ConcurrentHashMap<>();
     private final Set<UUID> axeWarpFallImmune = ConcurrentHashMap.newKeySet();
     private final Set<UUID> axeDashPendingRecall = ConcurrentHashMap.newKeySet();
     private final Map<UUID, BukkitTask> axeArriveWatchTasks = new ConcurrentHashMap<>();
-
     private final Set<UUID> bootAlwaysSlamFallImmune = ConcurrentHashMap.newKeySet();
     private final Set<UUID> netherStarBlastImmune = ConcurrentHashMap.newKeySet();
     private final Set<UUID> pendingAxeGroundSlam = ConcurrentHashMap.newKeySet();
     private final Set<UUID> pendingBootsGroundSlam = ConcurrentHashMap.newKeySet();
-
     private final Map<UUID, Integer> lastYonduToggleTick = new HashMap<>();
     private final Map<UUID, ActiveYonduArrow> activeYonduArrows = new ConcurrentHashMap<>();
-
     private final Set<UUID> extraReviveArmed = ConcurrentHashMap.newKeySet();
     private final Map<UUID, UUID> extraRevivePromptTokens = new ConcurrentHashMap<>();
     private final Map<UUID, BukkitTask> extraReviveExpiryTasks = new ConcurrentHashMap<>();
     private final Set<UUID> extraReviveConfirming = ConcurrentHashMap.newKeySet();
-
     private final Map<UUID, UUID> shieldRepairPromptTokens = new ConcurrentHashMap<>();
     private final Map<UUID, BukkitTask> shieldRepairExpiryTasks = new ConcurrentHashMap<>();
     private final Set<UUID> shieldRepairConfirming = ConcurrentHashMap.newKeySet();
-
     private static final double ENDER_PEARL_SHIELD_RADIUS = 2.6;
     private static final double ENDER_PEARL_SONIC_REFLECT_DAMAGE = 12.0;
     private final Set<UUID> enderPearlShieldActive = ConcurrentHashMap.newKeySet();
-
     private final Set<UUID> nimbusActivePlayers = ConcurrentHashMap.newKeySet();
     private final Set<UUID> nimbusFallImmune = ConcurrentHashMap.newKeySet();
     private final Map<UUID, BukkitTask> nimbusTasks = new ConcurrentHashMap<>();
@@ -231,10 +213,18 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private NamespacedKey guideBookKey;
     private final Set<UUID> empoweredNimbusPlayers = ConcurrentHashMap.newKeySet();
     private final Set<UUID> empoweredEnderShieldPlayers = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> verticalAxeEmbedded = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, Long> verticalAxeEmbedTimeMs = new ConcurrentHashMap<>();
+    private final Set<UUID> verticalAxeRecalling = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, Long> lastSwordWaveMs = new HashMap<>();
+    ;
+    private static final float AXE_EXPLOSION_POWER = 3.5f;
     private final Set<UUID> pendingEmpoweredMeteorPlayers = ConcurrentHashMap.newKeySet();
 
     private record ActiveAxeThrow(ItemDisplay display, BukkitTask task, ItemStack snapshot, int slot) {}
+
     private record ActiveVerticalAxe(ItemStack item, int slot, ItemDisplay display, BukkitTask task) {}
+
     private record ActiveYonduArrow(ItemStack bow, int slot, ItemDisplay display, BukkitTask task) {}
 
     private static final double[][] RATES = {
@@ -248,7 +238,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             {0.50, 0.05},
             {0.40, 0.08},
             {0.30, 0.12}
-    };
+    }
 
     @Override
     public void onEnable() {
@@ -442,6 +432,195 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         if (now - last < 600L) return;
         lastTridentEquipBoltMs.put(player.getUniqueId(), now);
         triggerTridentLightningArea(player, player.getLocation());
+    }
+
+    private void giveVerticalAxeItem(Player player, ActiveVerticalAxe active) {
+        ItemStack toReturn = active.item().clone();
+        toReturn.setAmount(1);
+
+        PlayerInventory inv = player.getInventory();
+        ItemStack cur = inv.getItem(active.slot());
+        if (cur == null || cur.getType().isAir()) {
+            inv.setItem(active.slot(), toReturn);
+            player.updateInventory();
+            return;
+        }
+
+        HashMap<Integer, ItemStack> overflow = inv.addItem(toReturn);
+        for (ItemStack drop : overflow.values()) {
+            if (drop != null && !drop.getType().isAir()) {
+                player.getWorld().dropItemNaturally(player.getLocation(), drop);
+            }
+        }
+        player.updateInventory();
+    }
+
+    private void recallAxeThrow(UUID playerId, boolean returnToInventory) {
+        ActiveAxeThrow active = activeAxeThrows.remove(playerId);
+        if (active == null) return;
+        active.task().cancel();
+        if (!active.display().isDead()) active.display().remove();
+        if (!returnToInventory) return;
+
+        Player player = Bukkit.getPlayer(playerId);
+        if (player == null || !player.isOnline() || player.isDead()) return;
+
+        PlayerInventory inv = player.getInventory();
+        ItemStack existing = inv.getItem(active.slot());
+        if (existing == null || existing.getType().isAir()) {
+            inv.setItem(active.slot(), active.snapshot());
+        } else {
+            HashMap<Integer, ItemStack> overflow = inv.addItem(active.snapshot());
+            for (ItemStack drop : overflow.values()) {
+                if (drop != null && !drop.getType().isAir()) {
+                    player.getWorld().dropItemNaturally(player.getLocation(), drop);
+                }
+            }
+        }
+        player.updateInventory();
+    }
+
+    private float getNimbusFlySpeed(Player player, UUID id, boolean empowered) {
+        float baseSpeed = Math.max(0.05f, nimbusPreviousFlySpeed.getOrDefault(id, player.getFlySpeed()));
+        float normalScaled = baseSpeed * 3.0f * 0.25f;
+        float finalSpeed = empowered ? normalScaled * 2.0f : normalScaled;
+        return Math.max(0.05f, Math.min(1.0f, finalSpeed));
+    }
+
+    private void toggleNimbusCloud(Player player) {
+        UUID id = player.getUniqueId();
+        if (nimbusActivePlayers.contains(id)) {
+            stopNimbusCloud(id);
+            nimbusFallImmune.add(id);
+            player.getWorld().playSound(player.getLocation(), Sound.ENTITY_WIND_CHARGE_WIND_BURST, 0.9f, 0.85f);
+            player.sendMessage(ChatColor.GRAY + "[근두운] 구름을 회수했습니다. (착지 낙하 면역)");
+            return;
+        }
+
+        nimbusPreviousFlySpeed.putIfAbsent(id, player.getFlySpeed());
+        ItemStack held = player.getInventory().getItemInMainHand();
+        boolean empowered = isNimbusCloudItem(held) && isConsumableEmpowered(held);
+        if (empowered) {
+            empoweredNimbusPlayers.add(id);
+        } else {
+            empoweredNimbusPlayers.remove(id);
+        }
+
+        float targetSpeed = getNimbusFlySpeed(player, id, empowered);
+        nimbusActivePlayers.add(id);
+        nimbusFallImmune.add(id);
+        player.setAllowFlight(true);
+        player.setFlySpeed(targetSpeed);
+        player.setFlying(true);
+        player.setFallDistance(0f);
+        player.getWorld().playSound(player.getLocation(), Sound.ENTITY_WIND_CHARGE_WIND_BURST, 1.0f, 1.25f);
+        player.getWorld().spawnParticle(Particle.CLOUD, player.getLocation(), 24, 0.65, 0.25, 0.65, 0.06);
+        player.sendMessage(ChatColor.AQUA + (empowered
+                ? "[근두운] 각성 구름에 탑승했습니다! (2배 속도)"
+                : "[근두운] 구름에 탑승했습니다! (기본 저속 · 마법서로 2배 가속)"));
+
+        BukkitTask old = nimbusTasks.remove(id);
+        if (old != null) old.cancel();
+
+        BukkitTask task = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            Player p = Bukkit.getPlayer(id);
+            if (p == null || !p.isOnline() || p.isDead() || !nimbusActivePlayers.contains(id)) {
+                stopNimbusCloud(id);
+                return;
+            }
+            boolean isEmp = empoweredNimbusPlayers.contains(id);
+            p.setAllowFlight(true);
+            p.setFlySpeed(getNimbusFlySpeed(p, id, isEmp));
+            p.setFallDistance(0f);
+            Location under = p.getLocation().clone().add(0, -0.15, 0);
+            World w = p.getWorld();
+            w.spawnParticle(Particle.CLOUD, under, 12, 0.65, 0.08, 0.65, 0.03);
+            w.spawnParticle(Particle.END_ROD, under, 3, 0.35, 0.05, 0.35, 0.01);
+        }, 2L, 2L);
+        nimbusTasks.put(id, task);
+    }
+
+    private void syncJumpFlightPermission(Player player) {
+        if (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR) {
+            return;
+        }
+        boolean hasLegs = hasMaxStarLeggings(player);
+        boolean hasNimbus = nimbusActivePlayers.contains(player.getUniqueId());
+        boolean allow = hasLegs || hasNimbus;
+        if (!hasNimbus && player.isFlying()) {
+            player.setFlying(false);
+        }
+        if (player.getAllowFlight() != allow) {
+            player.setAllowFlight(allow);
+        }
+    }
+
+    @EventHandler
+    public void onToggleFlight(PlayerToggleFlightEvent event) {
+        Player player = event.getPlayer();
+        if (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR) {
+            return;
+        }
+        if (nimbusActivePlayers.contains(player.getUniqueId())) {
+            return;
+        }
+        if (!hasMaxStarLeggings(player)) return;
+
+        event.setCancelled(true);
+        player.setAllowFlight(true);
+        player.setFlying(false);
+
+        long now = System.currentTimeMillis();
+        long last = lastInfiniteJumpTimeMs.getOrDefault(player.getUniqueId(), 0L);
+        if (now - last < INFINITE_JUMP_COOLDOWN_MS) return;
+        lastInfiniteJumpTimeMs.put(player.getUniqueId(), now);
+
+        ItemStack leggings = player.getInventory().getLeggings();
+        double jumpPower = (leggings != null && isTranscended(leggings)) ? 0.95 : 0.78;
+        Vector jump = player.getLocation().getDirection().multiply(0.55).setY(jumpPower);
+        player.setVelocity(jump);
+        player.getWorld().playSound(player.getLocation(), Sound.ENTITY_WIND_CHARGE_WIND_BURST, 0.9f, 1.25f);
+        player.getWorld().spawnParticle(Particle.CLOUD, player.getLocation(), 12, 0.3, 0.1, 0.3, 0.05);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
+    public void onItemDamage(PlayerItemDamageEvent event) {
+        ItemStack item = event.getItem();
+        if (item == null || item.getType().isAir()) return;
+        Material type = item.getType();
+        if (type == Material.SHIELD) {
+            event.setCancelled(true);
+            return;
+        }
+        if (isTargetEquipment(type) && (getStars(item) > 0 || isTranscended(item))) {
+            ItemMeta meta = item.getItemMeta();
+            if (meta instanceof Damageable dmg) {
+                int maxDurability = type.getMaxDurability();
+                if (maxDurability > 0 && dmg.getDamage() + event.getDamage() >= maxDurability) {
+                    event.setCancelled(true);
+                    dmg.setDamage(Math.max(0, maxDurability - 1));
+                    item.setItemMeta(dmg);
+                    Player player = event.getPlayer();
+                    player.playSound(player.getLocation(), Sound.BLOCK_ANVIL_USE, 0.6f, 1.4f);
+                    player.sendMessage(ChatColor.AQUA + "[스타포스] 장비가 파괴되지 않고 내구도가 보호되었습니다.");
+                }
+            }
+        }
+    }
+
+    private void stopNimbusCloud(UUID id) {
+        nimbusActivePlayers.remove(id);
+        BukkitTask task = nimbusTasks.remove(id);
+        if (task != null) task.cancel();
+        Float prevSpeed = nimbusPreviousFlySpeed.remove(id);
+        Player p = Bukkit.getPlayer(id);
+        if (p != null && p.isOnline()) {
+            p.setFlySpeed(prevSpeed != null ? Math.max(-1.0f, Math.min(1.0f, prevSpeed)) : 0.1f);
+            if (p.getGameMode() != GameMode.CREATIVE && p.getGameMode() != GameMode.SPECTATOR) {
+                p.setFlying(false);
+                syncJumpFlightPermission(p);
+            }
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
@@ -1031,28 +1210,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }
     }
 
-    private void recallAxeThrow(UUID playerId, boolean returnToInventory) {
-        ActiveAxeThrow active = activeAxeThrows.remove(playerId);
-        if (active == null) return;
-        active.task().cancel();
-        if (!active.display().isDead()) active.display().remove();
-        if (!returnToInventory) return;
-
-        Player player = Bukkit.getPlayer(playerId);
-        if (player == null || !player.isOnline() || player.isDead()) return;
-
-        ItemStack existing = player.getInventory().getItem(active.slot());
-        if (existing == null || existing.getType().isAir()) {
-            player.getInventory().setItem(active.slot(), active.snapshot());
-        } else {
-            player.getInventory().addItem(active.snapshot());
-        }
-        player.updateInventory();
-    }
-
-    private final Set<UUID> verticalAxeEmbedded = ConcurrentHashMap.newKeySet();
-    private final Map<UUID, Long> verticalAxeEmbedTimeMs = new ConcurrentHashMap<>();
-
     private void launchVerticalAxe(Player player, ItemStack axeItem, int slot) {
         UUID playerId = player.getUniqueId();
         World world = player.getWorld();
@@ -1331,8 +1488,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         axeDashPendingRecall.remove(playerId);
     }
 
-    private final Set<UUID> verticalAxeRecalling = ConcurrentHashMap.newKeySet();
-
     private void recallVerticalAxe(UUID playerId, boolean returnItem) {
         recallVerticalAxeAnimated(playerId, returnItem, returnItem);
     }
@@ -1415,16 +1570,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             }
         }, 1L, 1L);
         ref.set(retTask);
-    }
-
-    private void giveVerticalAxeItem(Player player, ActiveVerticalAxe active) {
-        ItemStack cur = player.getInventory().getItem(active.slot());
-        if (cur == null || cur.getType().isAir()) {
-            player.getInventory().setItem(active.slot(), active.item());
-        } else {
-            player.getInventory().addItem(active.item());
-        }
-        player.updateInventory();
     }
 
     private ItemStack findSpectralArrowStack(Player player) {
@@ -2047,37 +2192,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         return hand.getType() == Material.BOW && getStars(hand) >= MAX_STARSSS;
     }
 
-    private void syncJumpFlightPermission(Player player) {
-        if (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR) {
-            return;
-        }
-
-        boolean hasBow = hasMaxStarBowInHand(player);
-        boolean hasLegs = hasMaxStarLeggings(player);
-        boolean hasNimbus = nimbusActivePlayers.contains(player.getUniqueId());
-        boolean allow = hasBow || hasLegs || hasNimbus;
-        if (!hasBow && !hasNimbus && player.isFlying()) {
-            player.setFlying(false);
-        }
-        if (player.getAllowFlight() != allow) {
-            player.setAllowFlight(allow);
-        }
-        if (hasBow && player.isFlying()) {
-            ItemStack hand = player.getInventory().getItemInMainHand();
-            Location loc = player.getLocation();
-            if (isTranscended(hand)) {
-                loc.getWorld().spawnParticle(Particle.END_ROD, loc, 4, 0.25, 0.1, 0.25, 0.02);
-                loc.getWorld().spawnParticle(Particle.CLOUD, loc, 3, 0.2, 0.1, 0.2, 0.02);
-                Vector v = player.getVelocity();
-                if (v.lengthSquared() > 0.01) {
-                    player.setVelocity(v.multiply(1.06));
-                }
-            } else {
-                loc.getWorld().spawnParticle(Particle.CLOUD, loc, 2, 0.2, 0.05, 0.2, 0.01);
-            }
-        }
-    }
-
     private void syncChestplateMaxHealth(Player player) {
         Attribute maxHpAttr = attr("max_health");
         if (maxHpAttr == null) return;
@@ -2332,36 +2446,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             tryTridentEquipBolt(player, next);
             clearShieldCooldownIfMax(player);
         });
-    }
-
-    @EventHandler
-    public void onToggleFlight(PlayerToggleFlightEvent event) {
-        Player player = event.getPlayer();
-        if (player.getGameMode() == GameMode.CREATIVE || player.getGameMode() == GameMode.SPECTATOR) {
-            return;
-        }
-
-        if (hasMaxStarBowInHand(player) || nimbusActivePlayers.contains(player.getUniqueId())) {
-            return;
-        }
-
-        if (!hasMaxStarLeggings(player)) return;
-
-        event.setCancelled(true);
-        player.setAllowFlight(true);
-        player.setFlying(false);
-
-        long now = System.currentTimeMillis();
-        long last = lastInfiniteJumpTimeMs.getOrDefault(player.getUniqueId(), 0L);
-        if (now - last < INFINITE_JUMP_COOLDOWN_MS) return;
-        lastInfiniteJumpTimeMs.put(player.getUniqueId(), now);
-
-        ItemStack leggings = player.getInventory().getLeggings();
-        double jumpPower = (leggings != null && isTranscended(leggings)) ? 0.95 : 0.78;
-        Vector jump = player.getLocation().getDirection().multiply(0.55).setY(jumpPower);
-        player.setVelocity(jump);
-        player.getWorld().playSound(player.getLocation(), Sound.ENTITY_WIND_CHARGE_WIND_BURST, 0.9f, 1.25f);
-        player.getWorld().spawnParticle(Particle.CLOUD, player.getLocation(), 12, 0.3, 0.1, 0.3, 0.05);
     }
 
     @EventHandler
@@ -3441,76 +3525,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         return tag != null && tag == (byte) 1;
     }
 
-    private void toggleNimbusCloud(Player player) {
-        UUID id = player.getUniqueId();
-        if (nimbusActivePlayers.contains(id)) {
-            stopNimbusCloud(id);
-            nimbusFallImmune.add(id);
-            player.getWorld().playSound(player.getLocation(), Sound.ENTITY_WIND_CHARGE_WIND_BURST, 0.9f, 0.85f);
-            player.sendMessage(ChatColor.GRAY + "[근두운] 구름을 회수했습니다. (착지 낙하 면역)");
-            return;
-        }
-
-        nimbusPreviousFlySpeed.putIfAbsent(id, player.getFlySpeed());
-        float boostedSpeed = Math.min(1.0f, Math.max(0.1f, player.getFlySpeed()) * 3.0f);
-
-        ItemStack held = player.getInventory().getItemInMainHand();
-        if (isNimbusCloudItem(held) && isConsumableEmpowered(held)) {
-            empoweredNimbusPlayers.add(id);
-        }
-
-        nimbusActivePlayers.add(id);
-        nimbusFallImmune.add(id);
-        player.setAllowFlight(true);
-        player.setFlySpeed(boostedSpeed);
-        player.setFlying(true);
-        player.setFallDistance(0f);
-        player.getWorld().playSound(player.getLocation(), Sound.ENTITY_WIND_CHARGE_WIND_BURST, 1.0f, 1.25f);
-        player.getWorld().spawnParticle(Particle.CLOUD, player.getLocation(), 24, 0.65, 0.25, 0.65, 0.06);
-        player.sendMessage(ChatColor.AQUA + "[근두운] 구름에 탑승했습니다! (다회성 · 다시 우클릭하면 회수)");
-
-        BukkitTask old = nimbusTasks.remove(id);
-        if (old != null) old.cancel();
-
-        BukkitTask task = Bukkit.getScheduler().runTaskTimer(this, () -> {
-            Player p = Bukkit.getPlayer(id);
-            if (p == null || !p.isOnline() || p.isDead() || !nimbusActivePlayers.contains(id)) {
-                stopNimbusCloud(id);
-                return;
-            }
-            p.setAllowFlight(true);
-            float baseSpeed = nimbusPreviousFlySpeed.getOrDefault(id, 0.1f);
-            p.setFlySpeed(Math.min(1.0f, Math.max(0.1f, baseSpeed) * 3.0f));
-            p.setFallDistance(0f);
-            Location under = p.getLocation().clone().add(0, -0.15, 0);
-            World w = p.getWorld();
-            w.spawnParticle(Particle.CLOUD, under, 12, 0.65, 0.08, 0.65, 0.03);
-            w.spawnParticle(Particle.END_ROD, under, 3, 0.35, 0.05, 0.35, 0.01);
-        }, 2L, 2L);
-        nimbusTasks.put(id, task);
-    }
-
-    private void stopNimbusCloud(UUID id) {
-        nimbusActivePlayers.remove(id);
-        BukkitTask task = nimbusTasks.remove(id);
-        if (task != null) task.cancel();
-        Float prevSpeed = nimbusPreviousFlySpeed.remove(id);
-        Player p = Bukkit.getPlayer(id);
-        if (p != null && p.isOnline()) {
-            if (prevSpeed != null) {
-                p.setFlySpeed(Math.max(-1.0f, Math.min(1.0f, prevSpeed)));
-            } else {
-                p.setFlySpeed(0.1f);
-            }
-            if (p.getGameMode() != GameMode.CREATIVE && p.getGameMode() != GameMode.SPECTATOR) {
-                if (!hasMaxStarBowInHand(p)) {
-                    p.setFlying(false);
-                }
-                syncJumpFlightPermission(p);
-            }
-        }
-    }
-
     private boolean isStoneType(Material mat) {
         if (mat == null) return false;
         String n = mat.name();
@@ -3605,8 +3619,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             world.playSound(block.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 0.7f, 1.4f);
         }
     }
-
-    private final Map<UUID, Long> lastSwordWaveMs = new HashMap<>();
 
     private boolean canUseSwordWave(Player player) {
         long now = System.currentTimeMillis();
