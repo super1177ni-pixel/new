@@ -217,7 +217,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private final Map<UUID, Long> verticalAxeEmbedTimeMs = new ConcurrentHashMap<>();
     private final Set<UUID> verticalAxeRecalling = ConcurrentHashMap.newKeySet();
     private final Map<UUID, Long> lastSwordWaveMs = new HashMap<>();
-    ;
     private static final float AXE_EXPLOSION_POWER = 3.5f;
     private final Set<UUID> pendingEmpoweredMeteorPlayers = ConcurrentHashMap.newKeySet();
 
@@ -238,7 +237,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             {0.50, 0.05},
             {0.40, 0.08},
             {0.30, 0.12}
-    }
+    };
 
     @Override
     public void onEnable() {
