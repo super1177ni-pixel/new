@@ -711,7 +711,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         if (type == Material.BOW) return "13발 폭발 화살 발사";
         if (type == Material.SPECTRAL_ARROW) return "발광 화살(유도/폭발) 피해·범위 강화";
         if (type == Material.SHIELD) return "쿨타임 제거 · 반사 강화 · 수리 확인 질문";
-        if (type == Material.TOTEM_OF_UNDYING) return "부활 시 10LV 추가 부활 수락/거절 질문";
+        if (type == Material.TOTEM_OF_UNDYING) return "사망 시 채팅 [수락(-10LV)/거절]으로 추가 부활 선택";
         if (type == Material.NETHER_STAR) return "더 큰 범위 폭발 + 블록 파괴 + 화염 생성 (시전자 무적)";
         if (name.endsWith("_PICKAXE")) return "3x3 범위 채굴 · 채굴 효율 강화";
         if (name.endsWith("_HELMET")) return "항시 야간투시 · 수중호흡 · 포화 · 디버프 해제";
@@ -734,9 +734,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
         List<MerchantRecipe> recipes = new ArrayList<>();
         recipes.add(createRecipe(createScroll("enchant", ChatColor.LIGHT_PURPLE + "마법부여 주문서", "마법부여대를 우클릭해 옵션 재설정", 1), new ItemStack(Material.DIAMOND, 1)));
-        recipes.add(createRecipe(createScroll("enchant", ChatColor.LIGHT_PURPLE + "마법부여 주문서", "마법부여대를 우클릭해 옵션 재설정", 1), new ItemStack(Material.EMERALD, 16)));
+        recipes.add(createRecipe(createScroll("enchant", ChatColor.LIGHT_PURPLE + "마법부여 주문서", "마법부여대를 우클릭해 옵션 재설정", 1), new ItemStack(Material.IRON_INGOT, 16)));
         recipes.add(createRecipe(createScroll("enhance", ChatColor.GOLD + "강화 주문서", "인챈트된 장비로 모루를 우클릭해 스타포스 강화", 1), new ItemStack(Material.DIAMOND, 5)));
-        recipes.add(createRecipe(createScroll("enhance", ChatColor.GOLD + "강화 주문서", "인챈트된 장비로 모루를 우클릭해 스타포스 강화", 1), new ItemStack(Material.IRON_INGOT, 16)));
+        recipes.add(createRecipe(createScroll("enhance", ChatColor.GOLD + "강화 주문서", "인챈트된 장비로 모루를 우클릭해 스타포스 강화", 1), new ItemStack(Material.EMERALD, 16)));
         recipes.add(createRecipe(createEchoShard(1), new ItemStack(Material.DIAMOND, 32)));
         recipes.add(createRecipe(createEchoShard(1), new ItemStack(Material.NETHERITE_INGOT, 8)));
         villager.setRecipes(recipes);
@@ -2253,22 +2253,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             }
             return;
         }
-        boolean hasTenStarShieldInMainHand = handItem.getType() == Material.SHIELD && getStars(handItem) >= MAX_STARS;
-        if (hasTenStarShieldInMainHand) {
-            event.setCancelled(true);
-            if (!shieldRepairPromptTokens.containsKey(playerId)) {
-                UUID token = UUID.randomUUID();
-                shieldRepairPromptTokens.put(playerId, token);
-                Component msg = Component.text("[방패 10★] 레벨 " + SHIELD_REPAIR_LEVEL_COST + "을 소모해 내구도를 수리할까요? ", NamedTextColor.GOLD)
-                        .append(Component.text("[수락 (-1 LV)]", NamedTextColor.GREEN, TextDecoration.BOLD)
-                                .clickEvent(ClickEvent.runCommand("/sf repairshield yes")))
-                        .append(Component.text("  "))
-                        .append(Component.text("[거절]", NamedTextColor.RED, TextDecoration.BOLD)
-                                .clickEvent(ClickEvent.runCommand("/sf repairshield no")));
-                player.sendMessage(msg);
-            }
-            return;
-        }
+
         // 0-1) 네더의 별 우클릭 시 시선 기준 약간 뒤쪽으로 메테오 낙하 (초장거리 리치 + 대형 화염구 + 번개, 쿨타임 1분)
         if (handItem.getType() == Material.NETHER_STAR && getStars(handItem) >= 1) {
             event.setCancelled(true);
@@ -2833,7 +2818,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         } else if (type == Material.TOTEM_OF_UNDYING) {
             if (stars >= MAX_STARS) {
                 int charges = meta.getPersistentDataContainer().getOrDefault(totemChargesKey, PersistentDataType.INTEGER, 0);
-                tenStarLines.add(ChatColor.AQUA + "10강 효과: 부활 시 10LV 추가 부활 수락/거절 질문 (스택 " + charges + ")");
+                tenStarLines.add(ChatColor.AQUA + "10강 효과: 사망 시 채팅 [수락(-10LV)/거절] 추가 부활 (스택 " + charges + ")");
             }
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: " + getTranscendDescription(type));
         } else if (type == Material.NETHER_STAR) {
