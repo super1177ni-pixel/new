@@ -112,6 +112,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final double AXE_SLAM_RADIUS = 12.5;
     private static final double AXE_FLAME_RADIUS = 9.5;
     private static final double AXE_SLAM_DAMAGE = 48.0;
+    private static final int AXE_EMBEDDED_RECALL_TICKS = 48; // 기존 60틱에서 살짝 단축
     private static final double BOOTS_SLAM_MIN_FALL = 5.0;
     private static final double BOOTS_SLAM_RADIUS = 5.0;
     private static final double BOOTS_SLAM_DAMAGE = 26.0;
@@ -145,6 +146,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final long NETHER_STAR_COOLDOWN_MS = 60_000L;
     private static final double ENDER_PEARL_SHIELD_RADIUS = 2.6;
     private static final double ENDER_PEARL_SONIC_REFLECT_DAMAGE = 12.0;
+    private static final long CHORUS_SNEAK_CANCEL_MS = 10_000L;
 
     private static final List<String> GIVE_ITEMS = List.of(
             "enchant", "enhance", "echo", "book", "magicbook",
@@ -183,6 +185,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private NamespacedKey specialItemKey;
 
     private final Map<UUID, BukkitTask> chorusStormTasks = new ConcurrentHashMap<>();
+    private final Map<UUID, BukkitTask> chorusSneakCancelTasks = new ConcurrentHashMap<>();
     private final Set<UUID> mining3x3 = ConcurrentHashMap.newKeySet();
     private final Set<UUID> helmetEffectsApplied = ConcurrentHashMap.newKeySet();
     private final Map<UUID, Long> lastInfiniteJumpTimeMs = new ConcurrentHashMap<>();
@@ -409,6 +412,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         activeYonduArrows.keySet().forEach(id -> recallYonduArrow(id, false));
         chorusStormTasks.values().forEach(BukkitTask::cancel);
         chorusStormTasks.clear();
+        chorusSneakCancelTasks.values().forEach(BukkitTask::cancel);
+        chorusSneakCancelTasks.clear();
         axeArriveWatchTasks.values().forEach(BukkitTask::cancel);
         axeArriveWatchTasks.clear();
         extraReviveExpiryTasks.values().forEach(BukkitTask::cancel);
@@ -896,7 +901,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
         if (args[0].equalsIgnoreCase("npc")) {
             spawnStarforceTrader(player.getLocation());
-            player.sendMessage(ChatColor.GREEN + "스타포스 대장장이 주민을 소환했습니다. (다이아 64개 근두운 판매 포함)");
+            player.sendMessage(ChatColor.GREEN + "스타포스 대장장이 주민을 소환했습니다. (근두운 최상단 판매)");
             return true;
         }
 
@@ -954,9 +959,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 case "enhance" -> createScroll("enhance", ChatColor.GOLD + "강화 주문서", "인챈트된 장비로 모루를 우클릭해 스타포스 강화", amount);
                 case "echo" -> createEchoShard(amount);
                 case "book", "magicbook" -> createMagicBookItem(amount);
-                case "spectral_arrow" -> createNamedMagicItem(Material.SPECTRAL_ARROW, ChatColor.AQUA + "분광 화살", "마법서로 각성 가능한 일회용 마법 아이템", amount, "spectral_arrow");
-                case "ender_pearl" -> createNamedMagicItem(Material.ENDER_PEARL, ChatColor.DARK_PURPLE + "엔더 진주", "마법서로 각성 가능한 일회용 마법 아이템", amount, "ender_pearl");
-                case "nether_star" -> createNamedMagicItem(Material.NETHER_STAR, ChatColor.GOLD + "네더의 별", "마법서로 각성 가능한 일회용 마법 아이템", amount, "nether_star");
+                case "spectral_arrow" -> createNamedMagicItem(Material.SPECTRAL_ARROW, ChatColor.AQUA + "분광 화살", "마법서로 각성 가능한 마법 아이템", amount, "spectral_arrow");
+                case "ender_pearl" -> createNamedMagicItem(Material.ENDER_PEARL, ChatColor.DARK_PURPLE + "엔더 진주", "마법서로 각성 가능한 마법 아이템", amount, "ender_pearl");
+                case "nether_star" -> createNamedMagicItem(Material.NETHER_STAR, ChatColor.GOLD + "네더의 별", "마법서로 각성 가능한 마법 아이템", amount, "nether_star");
                 case "chorus" -> createChorusFruitItem(amount);
                 case "nimbus" -> createNimbusCloudItem(amount);
                 default -> null;
@@ -1016,11 +1021,12 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         villager.getPersistentDataContainer().set(traderNpcKey, PersistentDataType.BYTE, (byte) 1);
 
         List<MerchantRecipe> recipes = new ArrayList<>();
-        recipes.add(createRecipe(createChorusFruitItem(1), new ItemStack(Material.DIAMOND, 1)));
+        // 1. 근두운 최상단 판매
         recipes.add(createRecipe(createNimbusCloudItem(1), new ItemStack(Material.DIAMOND, 64)));
-        recipes.add(createRecipe(createNamedMagicItem(Material.SPECTRAL_ARROW, ChatColor.AQUA + "분광 화살", "마법서로 각성 가능한 일회용 마법 아이템", 1, "spectral_arrow"), new ItemStack(Material.DIAMOND, 1)));
-        recipes.add(createRecipe(createNamedMagicItem(Material.ENDER_PEARL, ChatColor.DARK_PURPLE + "엔더 진주", "마법서로 각성 가능한 일회용 마법 아이템", 1, "ender_pearl"), new ItemStack(Material.DIAMOND, 1)));
-        recipes.add(createRecipe(createNamedMagicItem(Material.NETHER_STAR, ChatColor.GOLD + "네더의 별", "마법서로 각성 가능한 일회용 마법 아이템", 1, "nether_star"), new ItemStack(Material.DIAMOND, 1)));
+        recipes.add(createRecipe(createChorusFruitItem(1), new ItemStack(Material.DIAMOND, 1)));
+        recipes.add(createRecipe(createNamedMagicItem(Material.SPECTRAL_ARROW, ChatColor.AQUA + "분광 화살", "마법서로 각성 가능한 마법 아이템", 1, "spectral_arrow"), new ItemStack(Material.DIAMOND, 1)));
+        recipes.add(createRecipe(createNamedMagicItem(Material.ENDER_PEARL, ChatColor.DARK_PURPLE + "엔더 진주", "마법서로 각성 가능한 마법 아이템", 1, "ender_pearl"), new ItemStack(Material.DIAMOND, 1)));
+        recipes.add(createRecipe(createNamedMagicItem(Material.NETHER_STAR, ChatColor.GOLD + "네더의 별", "마법서로 각성 가능한 마법 아이템", 1, "nether_star"), new ItemStack(Material.DIAMOND, 1)));
         recipes.add(createRecipe(createScroll("enchant", ChatColor.LIGHT_PURPLE + "마법부여 주문서", "마법부여대를 우클릭해 옵션 재설정", 1), new ItemStack(Material.DIAMOND, 1)));
         recipes.add(createRecipe(createScroll("enchant", ChatColor.LIGHT_PURPLE + "마법부여 주문서", "마법부여대를 우클릭해 옵션 재설정", 1), new ItemStack(Material.IRON_INGOT, 16)));
         recipes.add(createRecipe(createScroll("enhance", ChatColor.GOLD + "강화 주문서", "인챈트된 장비로 모루를 우클릭해 스타포스 강화", 1), new ItemStack(Material.DIAMOND, 5)));
@@ -1037,7 +1043,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             meta.setDisplayName(displayName);
             meta.setLore(List.of(
                     ChatColor.GRAY + loreLine,
-                    ChatColor.YELLOW + "일회용 (근두운 제외)"
+                    ChatColor.YELLOW + "일회용"
             ));
             meta.getPersistentDataContainer().set(specialItemKey, PersistentDataType.STRING, pdcKey);
             if (material == Material.NETHER_STAR) {
@@ -1296,7 +1302,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
                 if (embedded) {
                     embeddedTicks++;
-                    if (embeddedTicks >= 60 && !axeDashPendingRecall.contains(playerId)) {
+                    if (embeddedTicks >= AXE_EMBEDDED_RECALL_TICKS && !axeDashPendingRecall.contains(playerId)) {
                         recallVerticalAxe(playerId, true);
                         if (self != null) self.cancel();
                         return;
@@ -1410,6 +1416,10 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 ticks++;
                 Player owner = Bukkit.getPlayer(playerId);
                 Location axeLoc = verticalAxeLocations.get(playerId);
+                if (axeLoc == null) {
+                    ActiveVerticalAxe act = activeVerticalAxes.get(playerId);
+                    if (act != null && act.display().isValid()) axeLoc = act.display().getLocation();
+                }
                 if (owner == null || !owner.isOnline() || !axeDashPendingRecall.contains(playerId) || axeLoc == null || ticks > 45) {
                     stopAxeArriveWatcher(playerId);
                     return;
@@ -2268,32 +2278,52 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
     @EventHandler(ignoreCancelled = true)
     public void onBootAlwaysSlam(PlayerToggleSneakEvent event) {
-        if (!event.isSneaking()) return;
         Player player = event.getPlayer();
         UUID playerId = player.getUniqueId();
-        Location loc = player.getLocation();
 
-        ItemStack boots = player.getInventory().getBoots();
-        boolean hasBoots = boots != null && boots.getType().name().endsWith("_BOOTS") && getStars(boots) >= MAX_STARSSS;
-        ItemStack hand = player.getInventory().getItemInMainHand();
-        boolean hasAxe = hand.getType().name().endsWith("_AXE") && getStars(hand) >= MAX_STARSSS;
-        if (!hasBoots && !hasAxe) return;
+        if (event.isSneaking()) {
+            // 시프트 10초 유지 시 후렴과 번개 해제 타이머 시작
+            if (chorusStormTasks.containsKey(playerId)) {
+                BukkitTask oldCancel = chorusSneakCancelTasks.remove(playerId);
+                if (oldCancel != null) oldCancel.cancel();
+                BukkitTask cancelTask = Bukkit.getScheduler().runTaskLater(this, () -> {
+                    chorusSneakCancelTasks.remove(playerId);
+                    Player online = Bukkit.getPlayer(playerId);
+                    if (online != null && online.isOnline() && online.isSneaking()) {
+                        BukkitTask storm = chorusStormTasks.remove(playerId);
+                        if (storm != null) storm.cancel();
+                        online.sendMessage(ChatColor.YELLOW + "[천둥의 후렴과] 10초 시프트 유지로 번개가 해제되었습니다.");
+                    }
+                }, CHORUS_SNEAK_CANCEL_MS / 50L);
+                chorusSneakCancelTasks.put(playerId, cancelTask);
+            }
 
-        Vector vel = player.getVelocity();
-        vel.setY(Math.min(vel.getY(), -1.65));
-        player.setVelocity(vel);
-        bootAlwaysSlamFallImmune.add(playerId);
+            Location loc = player.getLocation();
+            ItemStack boots = player.getInventory().getBoots();
+            boolean hasBoots = boots != null && boots.getType().name().endsWith("_BOOTS") && getStars(boots) >= MAX_STARSSS;
+            ItemStack hand = player.getInventory().getItemInMainHand();
+            boolean hasAxe = hand.getType().name().endsWith("_AXE") && getStars(hand) >= MAX_STARSSS;
+            if (!hasBoots && !hasAxe) return;
 
-        if (!player.isOnGround()) {
-            if (hasAxe) pendingAxeGroundSlam.add(playerId);
-            if (hasBoots) pendingBootsGroundSlam.add(playerId);
-            return;
-        }
+            Vector vel = player.getVelocity();
+            vel.setY(Math.min(vel.getY(), -1.65));
+            player.setVelocity(vel);
+            bootAlwaysSlamFallImmune.add(playerId);
 
-        if (hasAxe) {
-            triggerAxeSlam(player, loc);
+            if (!player.isOnGround()) {
+                if (hasAxe) pendingAxeGroundSlam.add(playerId);
+                if (hasBoots) pendingBootsGroundSlam.add(playerId);
+                return;
+            }
+
+            if (hasAxe) {
+                triggerAxeSlam(player, loc);
+            } else {
+                triggerBootsSlam(player, loc);
+            }
         } else {
-            triggerBootsSlam(player, loc);
+            BukkitTask cancelTask = chorusSneakCancelTasks.remove(playerId);
+            if (cancelTask != null) cancelTask.cancel();
         }
     }
 
@@ -2704,6 +2734,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         UUID id = event.getPlayer().getUniqueId();
         BukkitTask ct = chorusStormTasks.remove(id);
         if (ct != null) ct.cancel();
+        BukkitTask cs = chorusSneakCancelTasks.remove(id);
+        if (cs != null) cs.cancel();
         mining3x3.remove(id);
         helmetEffectsApplied.remove(id);
         enderPearlShieldActive.remove(id);
@@ -2777,6 +2809,15 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             return;
         }
 
+        // 후렴과 우클릭 시 먹지 않고 즉시 발동
+        if (isChorusFruitItem(handItem)) {
+            event.setCancelled(true);
+            event.setUseInteractedBlock(org.bukkit.event.Event.Result.DENY);
+            event.setUseItemInHand(org.bukkit.event.Event.Result.DENY);
+            activateChorusStorm(player, handItem);
+            return;
+        }
+
         if (block != null && isTargetEquipment(handItem.getType()) && !activeVerticalAxes.containsKey(playerId)) {
             Material blockType = block.getType();
             if (blockType == Material.ENCHANTING_TABLE) {
@@ -2835,8 +2876,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             return;
         }
 
-        if (handItem.getType() == Material.NETHER_STAR && getStars(handItem) >= 1) {
+        // 네더의 별: 성급 0(일반)이어도 우클릭 사용 가능
+        if (handItem.getType() == Material.NETHER_STAR) {
             event.setCancelled(true);
+            event.setUseInteractedBlock(org.bukkit.event.Event.Result.DENY);
+            event.setUseItemInHand(org.bukkit.event.Event.Result.DENY);
             long now = System.currentTimeMillis();
             long lastUse = lastNetherStarUseTimeMs.getOrDefault(playerId, 0L);
             long remainingMs = NETHER_STAR_COOLDOWN_MS - (now - lastUse);
@@ -3112,7 +3156,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 ItemStack current = event.getCurrentItem();
                 if (isMagicBookItem(cursor) && isConsumableBookTarget(current)) {
                     event.setCancelled(true);
-                    // 단일 슬롯 / count=1 안전 처리
                     ItemStack upgraded = current.clone();
                     upgraded.setAmount(1);
                     setConsumableEmpowered(upgraded, true);
@@ -3741,8 +3784,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         if (meta != null) {
             meta.setDisplayName(ChatColor.LIGHT_PURPLE + "" + ChatColor.BOLD + "천둥의 후렴과");
             meta.setLore(List.of(
-                    ChatColor.GRAY + "섭취 시 1분 동안 주변 반경 20칸에",
-                    ChatColor.GRAY + "무작위 번개가 내리칩니다.",
+                    ChatColor.GRAY + "우클릭 시 1분 동안 주변 반경 20칸에",
+                    ChatColor.GRAY + "무작위 번개가 내리칩니다. (시프트 10초 유지 시 해제)",
                     ChatColor.DARK_GRAY + "각성 마법서로 강화 가능"
             ));
             meta.getPersistentDataContainer().set(chorusItemKey, PersistentDataType.BYTE, (byte) 1);
@@ -3758,24 +3801,27 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         return tag != null && tag == (byte) 1;
     }
 
-    @EventHandler
-    public void onChorusConsume(PlayerItemConsumeEvent event) {
-        ItemStack item = event.getItem();
-        if (!isChorusFruitItem(item)) return;
-
-        Player player = event.getPlayer();
+    private void activateChorusStorm(Player player, ItemStack item) {
         UUID id = player.getUniqueId();
         boolean empowered = isConsumableEmpowered(item);
 
+        if (item.getAmount() <= 1) {
+            player.getInventory().setItemInMainHand(new ItemStack(Material.AIR));
+        } else {
+            item.setAmount(item.getAmount() - 1);
+        }
+        player.updateInventory();
+
         player.getWorld().strikeLightningEffect(player.getLocation());
-        player.sendMessage(ChatColor.LIGHT_PURPLE + "천둥의 힘이 1분 동안 깃듭니다!" + (empowered ? " (각성)" : ""));
+        player.sendMessage(ChatColor.LIGHT_PURPLE + "천둥의 힘이 1분 동안 깃듭니다!" + (empowered ? " (각성)" : "") + " (시프트 10초 유지 시 해제)");
 
         BukkitTask oldTask = chorusStormTasks.remove(id);
         if (oldTask != null) oldTask.cancel();
 
         final long endTime = System.currentTimeMillis() + 60_000L;
-        long periodTicks = empowered ? 10L : 15L;
-        double damage = empowered ? 10.0 : 5.0;
+        // 번개 횟수 상향 (기존 15/10틱 -> 6/4틱) 및 데미지 상향 (기존 5/10 -> 12/22)
+        long periodTicks = empowered ? 4L : 6L;
+        double damage = empowered ? 22.0 : 12.0;
 
         BukkitTask task = Bukkit.getScheduler().runTaskTimer(this, () -> {
             if (!player.isOnline() || player.isDead() || System.currentTimeMillis() >= endTime) {
@@ -3802,8 +3848,15 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                     living.damage(damage, player);
                 }
             }
-        }, 10L, periodTicks);
+        }, 5L, periodTicks);
 
         chorusStormTasks.put(id, task);
+    }
+
+    @EventHandler
+    public void onChorusConsume(PlayerItemConsumeEvent event) {
+        if (isChorusFruitItem(event.getItem())) {
+            event.setCancelled(true);
+        }
     }
 }
