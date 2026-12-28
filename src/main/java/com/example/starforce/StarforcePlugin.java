@@ -91,7 +91,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final double LINE_EXPAND_CHANCE = 0.25;
     private static final boolean INCLUDE_CURSED_ENCHANTS = false;
     private static final double SWORD_LIFESTEAL_RATIO = 0.20;
-    private static final double SWORD_TRANSCEND_LIFESTEAL_RATIO = 0.40;
+    private static final double SWORD_TRANSCEND_LIFESTEAL_RATIO = 0.30;
     private static final double TRANSCEND_SUCCESS_RATE = 0.05;
     private static final double CHESTPLATE_TRANSCEND_MAX_HP = 100.0;
     private static final double SPEAR_SONIC_RADIUS = 7.0;
@@ -128,6 +128,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final int BOW_EXTRA_ARROW_COUNT = 12;
     private static final int BOW_BURN_TICKS = 120;
     private static final double BOW_EXPLOSION_EXTRA_DAMAGE = 11.0;
+    private static final long BOW_DRAW_COOLDOWN_MS = 1000L;
     private static final int YONDU_MAX_TICKS = 1200;
     private static final String YONDU_SOUND_KEY = "starforce:yondu_whistle";
     private static final double NETHER_STAR_DAMAGE = 60.0;
@@ -137,7 +138,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final long CRESCENT_WAVE_BURST_DELAY_TICKS = 2L;
     private static final double CRESCENT_WAVE_SPREAD_DEG = 24.0;
     private static final double CRESCENT_WAVE_DAMAGE = 28.0;
-    private static final double CRESCENT_WAVE_LIFESTEAL_RATIO = 0.40;
+    private static final double CRESCENT_WAVE_LIFESTEAL_RATIO = 0.30;
     private static final long SWORD_WAVE_COOLDOWN_MS = 450L;
     private static final int EXTRA_REVIVE_LEVEL_COST = 10;
     private static final long EXTRA_REVIVE_PROMPT_TIMEOUT_TICKS = 600L;
@@ -248,6 +249,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private final Map<UUID, Long> lastSwordWaveMs = new ConcurrentHashMap<>();
     private final Map<UUID, ActiveWebSwing> activeWebSwings = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastWebShotMs = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> lastBowInstantFireMs = new ConcurrentHashMap<>();
     private final Set<UUID> webFallImmune = ConcurrentHashMap.newKeySet();
     private final Set<UUID> webShockwaveGuard = ConcurrentHashMap.newKeySet();
 
@@ -1462,7 +1464,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private String getTranscendDescription(Material type) {
         String name = type.name();
         if (type == Material.COBWEB) return "근접 타격 밸런스 + 스윙/끌려가기/해제 충격파";
-        if (name.endsWith("_SWORD")) return "흡혈량 40% 상승 + 24° 초승달 검기(타격/우클릭)";
+        if (name.endsWith("_SWORD")) return "흡혈량 30% 상승 + 24° 초승달 검기(타격/우클릭)";
         if (name.endsWith("_AXE")) return "투척 번개 낙뢰 + 화염 내리찍기/폭발 강화";
         if (name.equals("MACE")) return "철퇴 공격력·공격속도 대폭 강화";
         if (type == Material.TRIDENT) return "번개(18) · 궤적 감전(9) · 토르 급류 대시 강화";
@@ -2408,6 +2410,18 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         if (action == Action.RIGHT_CLICK_AIR || action == Action.RIGHT_CLICK_BLOCK) {
             if (!player.getInventory().contains(Material.ARROW) && !player.getInventory().contains(Material.TIPPED_ARROW)) {
                 event.setCancelled(true);
+                UUID id = player.getUniqueId();
+                long now = System.currentTimeMillis();
+                long last = lastBowInstantFireMs.getOrDefault(id, 0L);
+                long remainingMs = BOW_DRAW_COOLDOWN_MS - (now - last);
+                if (remainingMs > 0L) {
+                    double remSec = remainingMs / 1000.0;
+                    player.sendActionBar(Component.text(String.format("활 당기는 중... %.1f초", remSec), NamedTextColor.YELLOW));
+                    return;
+                }
+                lastBowInstantFireMs.put(id, now);
+                player.setCooldown(Material.BOW, (int) (BOW_DRAW_COOLDOWN_MS / 50L));
+
                 int stars = getStars(hand);
                 double speed = 2.6 * (1.0 + (stars * 0.04));
                 double totalDamage = Math.max(BOW_MIN_BASE_DAMAGE, 6.0 + stars * BOW_DAMAGE_PER_STAR) + (stars * BOW_DAMAGE_PER_STAR);
@@ -2435,6 +2449,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             return;
         }
 
+        if (event.getForce() < 0.75f) {
+            event.setCancelled(true);
+            player.sendActionBar(Component.text("활을 끝까지 당겨야 발사됩니다!", NamedTextColor.YELLOW));
+            return;
+        }
         int stars = getStars(bow);
         if (stars <= 0) return;
         if (!(projEntity instanceof Projectile proj)) return;
@@ -3286,6 +3305,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         enderPearlShieldActive.remove(id);
         activeWebSwings.remove(id);
         lastWebShotMs.remove(id);
+        lastBowInstantFireMs.remove(id);
         webFallImmune.remove(id);
         webShockwaveGuard.remove(id);
         stopNimbusCloud(id);
@@ -4338,7 +4358,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                             + "§0• /sf npc : 대장장이 소환\n"
                             + "§0• /sf guide : 가이드북 재지급",
                     "§5§l[무기 10★ & 초월 2/5]\n"
-                            + "§0• 검: 흡혈 20%(초월 40%) + 24° 초승달 검기\n"
+                            + "§0• 검: 흡혈 20%(초월 30%) + 24° 초승달 검기\n"
                             + "§0• 도끼: 투척·돌진·메가점프·강타(초월 낙뢰)\n"
                             + "§0• 삼지창: 번개·감전·급류 대시\n"
                             + "§0• 창: 초음파(40, 반경 7.0, 확률 패널티)\n"
