@@ -113,6 +113,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final double AXE_FLAME_RADIUS = 9.5;
     private static final double AXE_SLAM_DAMAGE = 48.0;
     private static final int AXE_EMBEDDED_RECALL_TICKS = 48;
+    private static final long AXE_MEGA_JUMP_COOLDOWN_MS = 850L;
+    private static final long AXE_SNEAK_WINDOW_MS = 450L;
     private static final double BOOTS_SLAM_MIN_FALL = 5.0;
     private static final double BOOTS_SLAM_RADIUS = 5.0;
     private static final double BOOTS_SLAM_DAMAGE = 26.0;
@@ -142,6 +144,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final double TEN_STAR_SHIELD_REFLECT_RATIO = 0.80;
     private static final int SHIELD_REPAIR_LEVEL_COST = 1;
     private static final long SHIELD_REPAIR_PROMPT_TIMEOUT_TICKS = 600L;
+    private static final long SHIELD_REPAIR_PROMPT_COOLDOWN_MS = 120_000L;
     private static final long INFINITE_JUMP_COOLDOWN_MS = 160L;
     private static final long NETHER_STAR_COOLDOWN_MS = 60_000L;
     private static final double ENDER_PEARL_SHIELD_RADIUS = 2.6;
@@ -199,6 +202,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private final Map<UUID, Long> lastTridentRiptideDashMs = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastTridentEquipBoltMs = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastAxeThrowTimeMs = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> lastAxeSneakTimeMs = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> lastAxeMegaJumpTimeMs = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastBootsSlamTimeMs = new ConcurrentHashMap<>();
     private final Map<UUID, Double> lastFallDistance = new ConcurrentHashMap<>();
     private final Set<UUID> spearEffectGuard = ConcurrentHashMap.newKeySet();
@@ -224,6 +229,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private final Map<UUID, UUID> shieldRepairPromptTokens = new ConcurrentHashMap<>();
     private final Map<UUID, BukkitTask> shieldRepairExpiryTasks = new ConcurrentHashMap<>();
     private final Set<UUID> shieldRepairConfirming = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, Long> lastShieldRepairPromptTimeMs = new ConcurrentHashMap<>();
     private final Set<UUID> enderPearlShieldActive = ConcurrentHashMap.newKeySet();
     private final Set<UUID> nimbusActivePlayers = ConcurrentHashMap.newKeySet();
     private final Set<UUID> nimbusFallImmune = ConcurrentHashMap.newKeySet();
@@ -295,6 +301,14 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
         // 웹슈터 스윙 & 끌려가기 물리 (1틱 주기)
         Bukkit.getScheduler().runTaskTimer(this, this::tickWebSwings, 1L, 1L);
+        // 웹슈터 강화 보유 시 액션바 상태 표시 (5틱 주기)
+        Bukkit.getScheduler().runTaskTimer(this, () -> {
+            for (Player player : Bukkit.getOnlinePlayers()) {
+                if (player.isOnline() && !player.isDead()) {
+                    tickWebActionBar(player);
+                }
+            }
+        }, 5L, 5L);
 
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             for (World world : Bukkit.getWorlds()) {
@@ -460,9 +474,10 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         if (meta != null) {
             meta.setDisplayName(ChatColor.WHITE + "" + ChatColor.BOLD + "스파이더 웹슈터");
             meta.setLore(List.of(
+                    ChatColor.GRAY + "강화(1★+ 또는 초월) 시 발사·스윙 가능",
                     ChatColor.GRAY + "좌클릭: 근접 타격 데미지 + 감속",
                     ChatColor.GRAY + "우클릭: 블록에 거미줄 발사 & 스윙",
-                    ChatColor.GRAY + "Shift 유지: 당겨서 빠르게 끌려감",
+                    ChatColor.GRAY + "Shift 유지: 당겨서 끌려감",
                     ChatColor.GRAY + "재우클릭: 줄을 끊고 새총처럼 도약"
             ));
             meta.getPersistentDataContainer().set(webShooterKey, PersistentDataType.BYTE, (byte) 1);
@@ -478,19 +493,34 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         return tag != null && tag == (byte) 1;
     }
 
+    private boolean isWebShooterEnhanced(ItemStack item) {
+        return isWebShooterItem(item) && (getStars(item) > 0 || isTranscended(item));
+    }
+
+    private void tickWebActionBar(Player player) {
+        UUID id = player.getUniqueId();
+        ItemStack main = player.getInventory().getItemInMainHand();
+        if (!isWebShooterEnhanced(main)) return;
+
+        boolean attached = activeWebSwings.containsKey(id);
+        String text = attached ? "줄 걸림" : "줄 안 걸림";
+        NamedTextColor color = attached ? NamedTextColor.GREEN : NamedTextColor.GRAY;
+        player.sendActionBar(Component.text(text, color));
+    }
+
     private double getWebMaxRange(int stars, boolean transcended) {
-        double base = WEB_BASE_RANGE + stars * 1.4;
-        if (stars >= MAX_STARSSS) base += 12.0;
-        if (transcended) base += 8.0;
+        double base = (WEB_BASE_RANGE * 2.0) + stars * 2.0;
+        if (stars >= MAX_STARSSS) base += 16.0;
+        if (transcended) base += 12.0;
         return base;
     }
 
     private double getWebMeleeDamage(ItemStack item) {
         int stars = getStars(item);
         boolean transcended = isTranscended(item);
-        double dmg = 4.0 + stars * 2.2;
-        if (stars >= MAX_STARSSS) dmg += 6.0;
-        if (transcended) dmg += 18.0;
+        double dmg = 3.0 + stars * 1.4;
+        if (stars >= MAX_STARSSS) dmg += 4.0;
+        if (transcended) dmg += 8.0;
         return dmg;
     }
 
@@ -516,16 +546,22 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         UUID id = player.getUniqueId();
         ActiveWebSwing existing = activeWebSwings.remove(id);
         if (existing != null) {
-            double slingPower = existing.stars() >= MAX_STARSSS ? 1.75 : 1.25;
+            double slingPower = existing.stars() >= MAX_STARSSS ? 1.45 : 1.05;
             Vector boost = player.getLocation().getDirection().normalize().multiply(slingPower);
-            boost.setY(Math.max(existing.stars() >= MAX_STARSSS ? 0.95 : 0.65, boost.getY() + 0.4));
+            boost.setY(Math.max(existing.stars() >= MAX_STARSSS ? 0.80 : 0.55, boost.getY() + 0.32));
             player.setVelocity(player.getVelocity().multiply(0.45).add(boost));
             webFallImmune.add(id);
 
             if (existing.transcended()) {
-                triggerWebShockwave(player, player.getLocation(), 5.5, 22.0);
+                triggerWebShockwave(player, player.getLocation(), 5.0, 12.0);
             }
             player.getWorld().playSound(player.getLocation(), Sound.ENTITY_FISHING_BOBBER_RETRIEVE, 1.1f, 1.35f);
+            tickWebActionBar(player);
+            return;
+        }
+
+        if (!isWebShooterEnhanced(item)) {
+            player.sendMessage(ChatColor.YELLOW + "[웹슈터] 강화(1★ 이상 또는 초월)된 웹슈터만 사용할 수 있습니다.");
             return;
         }
 
@@ -555,6 +591,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
         player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ARROW_SHOOT, 1.0f, 1.6f);
         player.getWorld().spawnParticle(Particle.CLOUD, anchor, 12, 0.25, 0.25, 0.25, 0.03);
+        tickWebActionBar(player);
     }
 
     private void tickWebSwings() {
@@ -576,7 +613,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             double dist = toAnchor.length();
 
             World world = player.getWorld();
-            int points = Math.min(32, Math.max(6, (int) (dist * 1.4)));
+            int points = Math.min(36, Math.max(6, (int) (dist * 1.2)));
             for (int i = 0; i <= points; i++) {
                 double t = (double) i / points;
                 Location pLoc = playerAnchor.clone().add(toAnchor.clone().multiply(t));
@@ -588,37 +625,41 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             Vector dirToAnchor = dist > 1e-4 ? toAnchor.clone().normalize() : new Vector(0, 1, 0);
 
             if (player.isSneaking()) {
-                double pullPower = isTenStar ? 2.05 : 1.45;
+                double pullPower = isTenStar ? 1.55 : 1.15;
                 Vector pull = dirToAnchor.clone().multiply(pullPower);
-                vel = vel.multiply(0.55).add(pull.multiply(0.35));
+                vel = vel.multiply(0.58).add(pull.multiply(0.30));
                 if (dist < 2.8) {
                     activeWebSwings.remove(id);
-                    player.setVelocity(vel.multiply(0.8).add(new Vector(0, isTenStar ? 0.55 : 0.35, 0)));
+                    player.setVelocity(vel.multiply(0.8).add(new Vector(0, isTenStar ? 0.45 : 0.30, 0)));
                     if (swing.transcended()) {
-                        triggerWebShockwave(player, player.getLocation(), 5.0, 24.0);
+                        triggerWebShockwave(player, player.getLocation(), 4.5, 13.0);
                     }
                     continue;
                 }
             } else {
                 Vector lookFlat = player.getLocation().getDirection().setY(0);
                 if (lookFlat.lengthSquared() > 1e-4) {
-                    double swingBoost = isTenStar ? 0.145 : 0.085;
+                    double swingBoost = isTenStar ? 0.115 : 0.072;
                     vel.add(lookFlat.normalize().multiply(swingBoost));
                 }
                 if (dist > swing.ropeLength()) {
                     double radialVel = vel.dot(dirToAnchor);
                     if (radialVel < 0) {
-                        vel.subtract(dirToAnchor.clone().multiply(radialVel * (isTenStar ? 1.15 : 1.05)));
+                        vel.subtract(dirToAnchor.clone().multiply(radialVel * (isTenStar ? 1.08 : 1.02)));
                     }
-                    Vector correction = dirToAnchor.clone().multiply((dist - swing.ropeLength()) * (isTenStar ? 0.28 : 0.22));
+                    Vector correction = dirToAnchor.clone().multiply((dist - swing.ropeLength()) * (isTenStar ? 0.22 : 0.18));
                     vel.add(correction);
                 }
+            }
+
+            if (vel.getY() < -0.18) {
+                vel.setY(vel.getY() * 0.65);
             }
 
             player.setVelocity(vel);
             player.setFallDistance(0f);
 
-            double shrink = player.isSneaking() ? (isTenStar ? 0.85 : 0.55) : 0.0;
+            double shrink = player.isSneaking() ? (isTenStar ? 0.60 : 0.40) : 0.0;
             activeWebSwings.put(id, new ActiveWebSwing(
                     swing.anchor(),
                     Math.max(2.5, swing.ropeLength() - shrink),
@@ -628,6 +669,35 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                     swing.transcended()
             ));
         }
+    }
+
+    private void tryAxeMegaJump(Player player) {
+        UUID id = player.getUniqueId();
+        ItemStack hand = player.getInventory().getItemInMainHand();
+        if (!hand.getType().name().endsWith("_AXE") || getStars(hand) < MAX_STARSSS) return;
+
+        long now = System.currentTimeMillis();
+        long lastSneak = lastAxeSneakTimeMs.getOrDefault(id, 0L);
+        if (!player.isSneaking() && (now - lastSneak) > AXE_SNEAK_WINDOW_MS) return;
+
+        long lastJump = lastAxeMegaJumpTimeMs.getOrDefault(id, 0L);
+        if (now - lastJump < AXE_MEGA_JUMP_COOLDOWN_MS) return;
+        lastAxeMegaJumpTimeMs.put(id, now);
+        lastAxeSneakTimeMs.remove(id);
+
+        pendingAxeGroundSlam.remove(id);
+        pendingBootsGroundSlam.remove(id);
+        axeWarpFallImmune.add(id);
+        bootAlwaysSlamFallImmune.add(id);
+
+        Vector forward = player.getLocation().getDirection().setY(0);
+        if (forward.lengthSquared() < 1e-4) forward = new Vector(0, 0, 1);
+        double powerY = isTranscended(hand) ? 1.55 : 1.32;
+        Vector jumpVel = forward.normalize().multiply(0.95).setY(powerY);
+        player.setVelocity(jumpVel);
+        player.setFallDistance(0f);
+        player.getWorld().playSound(player.getLocation(), Sound.ENTITY_WIND_CHARGE_WIND_BURST, 1.15f, 0.9f);
+        player.getWorld().spawnParticle(Particle.CLOUD, player.getLocation(), 18, 0.45, 0.15, 0.45, 0.08);
     }
 
     private void syncHelmetNightVision(Player player) {
@@ -950,8 +1020,12 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         if (stackedAny) {
             player.sendMessage(ChatColor.GOLD + "[불토 10★] 레벨업 감지: 추가 부활을 사용하려면 사망 시 채팅 [수락/거절]을 선택하세요.");
         }
-        if (getEquippedTenStarShield(player) != null) {
-            if (!shieldRepairPromptTokens.containsKey(player.getUniqueId())) {
+        if (mainHand.getType() == Material.SHIELD && getStars(mainHand) >= MAX_STARSSS) {
+            UUID pid = player.getUniqueId();
+            long now = System.currentTimeMillis();
+            long lastPrompt = lastShieldRepairPromptTimeMs.getOrDefault(pid, 0L);
+            if (!shieldRepairPromptTokens.containsKey(pid) && (now - lastPrompt) >= SHIELD_REPAIR_PROMPT_COOLDOWN_MS) {
+                lastShieldRepairPromptTimeMs.put(pid, now);
                 armShieldRepairPrompt(player);
             }
         }
@@ -1189,7 +1263,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
     private String getTranscendDescription(Material type) {
         String name = type.name();
-        if (type == Material.COBWEB) return "근접 타격 고화력 + 스윙/끌려가기/해제 충격파";
+        if (type == Material.COBWEB) return "근접 타격 밸런스 + 스윙/끌려가기/해제 충격파";
         if (name.endsWith("_SWORD")) return "흡혈량 40% 상승 + 24° 초승달 검기(타격/우클릭)";
         if (name.endsWith("_AXE")) return "투척 번개 낙뢰 + 화염 내리찍기/폭발 강화";
         if (name.equals("MACE")) return "철퇴 공격력·공격속도 대폭 강화";
@@ -2241,7 +2315,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             event.setDamage(Math.max(event.getDamage(), baseDmg));
             target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 40, stars >= MAX_STARSSS ? 2 : 1, false, false, true));
             if (isTranscended(weapon)) {
-                triggerWebShockwave(player, target.getLocation(), 3.8, 14.0);
+                triggerWebShockwave(player, target.getLocation(), 3.5, 8.0);
             }
             return;
         }
@@ -2495,6 +2569,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         UUID playerId = player.getUniqueId();
 
         if (event.isSneaking()) {
+            lastAxeSneakTimeMs.put(playerId, System.currentTimeMillis());
+
             if (chorusStormTasks.containsKey(playerId)) {
                 BukkitTask oldCancel = chorusSneakCancelTasks.remove(playerId);
                 if (oldCancel != null) oldCancel.cancel();
@@ -2522,12 +2598,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             boolean hasAxe = hand.getType().name().endsWith("_AXE") && getStars(hand) >= MAX_STARSSS;
             if (!hasBoots && !hasAxe) return;
 
-            Vector vel = player.getVelocity();
-            vel.setY(Math.min(vel.getY(), -1.65));
-            player.setVelocity(vel);
-            bootAlwaysSlamFallImmune.add(playerId);
-
             if (!player.isOnGround()) {
+                Vector vel = player.getVelocity();
+                vel.setY(Math.min(vel.getY(), -1.65));
+                player.setVelocity(vel);
+                bootAlwaysSlamFallImmune.add(playerId);
                 if (hasAxe) pendingAxeGroundSlam.add(playerId);
                 if (hasBoots) pendingBootsGroundSlam.add(playerId);
                 return;
@@ -2547,13 +2622,21 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     @EventHandler
     public void onPlayerMove(PlayerMoveEvent event) {
         Player player = event.getPlayer();
+        UUID pid = player.getUniqueId();
         float fall = player.getFallDistance();
         if (fall > 0.1f) {
-            lastFallDistance.put(player.getUniqueId(), (double) fall);
+            lastFallDistance.put(pid, (double) fall);
+        }
+
+        // Shift + 점프 동시 입력 도끼 메가 점프 감지
+        if (event.getTo().getY() > event.getFrom().getY() + 0.08 && !player.isOnGround()) {
+            long now = System.currentTimeMillis();
+            if (player.isSneaking() || (now - lastAxeSneakTimeMs.getOrDefault(pid, 0L)) <= AXE_SNEAK_WINDOW_MS) {
+                tryAxeMegaJump(player);
+            }
         }
 
         if (player.isOnGround()) {
-            UUID pid = player.getUniqueId();
             if (pendingAxeGroundSlam.remove(pid)) {
                 pendingBootsGroundSlam.remove(pid);
                 lastFallDistance.remove(pid);
@@ -2735,6 +2818,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             syncJumpFlightPermission(player);
             tryTridentEquipBolt(player, next);
             clearShieldCooldownIfMax(player);
+            tickWebActionBar(player);
         });
     }
 
@@ -2969,6 +3053,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         lastTridentRiptideDashMs.remove(id);
         lastTridentEquipBoltMs.remove(id);
         lastAxeThrowTimeMs.remove(id);
+        lastAxeSneakTimeMs.remove(id);
+        lastAxeMegaJumpTimeMs.remove(id);
         lastBootsSlamTimeMs.remove(id);
         lastFallDistance.remove(id);
         spearEffectGuard.remove(id);
@@ -2992,6 +3078,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
         shieldRepairPromptTokens.remove(id);
         shieldRepairConfirming.remove(id);
+        lastShieldRepairPromptTimeMs.remove(id);
         BukkitTask t2 = shieldRepairExpiryTasks.remove(id);
         if (t2 != null) t2.cancel();
     }
@@ -3061,7 +3148,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             }
         }
 
-        // 스파이더 웹슈터: 스윙 중이거나 블록/공중 우클릭 시 발사/해제
+        // 스파이더 웹슈터: 스윙 중이거나 블록/공중 우클릭 시 발사/해제 (강화 1★+ 또는 초월 전용)
         if (isWebShooterItem(handItem) || activeWebSwings.containsKey(playerId)) {
             event.setCancelled(true);
             event.setUseInteractedBlock(org.bukkit.event.Event.Result.DENY);
@@ -3165,6 +3252,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             }
         }
 
+        // 도끼 허공/박힘 상태 모두 재우클릭 돌진 허용
         ActiveVerticalAxe activeVertAxe = activeVerticalAxes.get(playerId);
         Location axeLoc = verticalAxeLocations.get(playerId);
         if (axeLoc == null && activeVertAxe != null && activeVertAxe.display().isValid()) {
@@ -3694,7 +3782,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
         if (type == Material.COBWEB) {
             if (stars >= MAX_STARSSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 스윙 사거리·당김·새총 강화");
-            if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: 근접/충격파 고화력");
+            if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: 근접/충격파 밸런스");
         } else if (name.endsWith("_SWORD")) {
             addBonus(meta, "attack_speed", stars * 0.20, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "attack_damage", stars * 2.2 + (transcended ? 10.0 : 0.0), AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
@@ -3704,7 +3792,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             addBonus(meta, "attack_damage", stars * 2.2 + (transcended ? 10.0 : 0.0), AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "mining_efficiency", stars * 1.5, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "entity_interaction_range", stars * 0.65 + (transcended ? 4.5 : 0.0), AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
-            if (stars >= MAX_STARSSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 작열 투척 · 궤적 돌진 · 업화 강타");
+            if (stars >= MAX_STARSSS) tenStarLines.add(ChatColor.AQUA + "10강 효과: 작열 투척 · 궤적 돌진 · 메가 점프 · 업화 강타");
             if (transcended) transcendLines.add(ChatColor.LIGHT_PURPLE + "초월 효과: 투척 시 번개 낙뢰 추가 · 폭발 범위/피해 강화");
         } else if (name.equals("MACE")) {
             addBonus(meta, "attack_damage", stars * 2.2 + (transcended ? 10.0 : 0.0), AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
@@ -3969,7 +4057,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                             + "§0• /sf guide : 가이드북 재지급",
                     "§5§l[무기 10★ & 초월 2/5]\n"
                             + "§0• 검: 흡혈 20%(초월 40%) + 24° 초승달 검기\n"
-                            + "§0• 도끼: 투척·돌진·강타(초월 낙뢰/폭발)\n"
+                            + "§0• 도끼: 투척·돌진·메가점프·강타(초월 낙뢰)\n"
                             + "§0• 삼지창: 번개·감전·급류 대시\n"
                             + "§0• 창: 초음파(40, 반경 7.0, 확률 패널티)\n"
                             + "§0• 활: 활강·격자 폭발화살·유도화살",
@@ -3982,7 +4070,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                             + "§0• 방패: 쿨타임 제거·80% 반사·1LV 수리\n"
                             + "§0• 불토: 사망 시 [수락(-10LV)/거절] 추가부활\n"
                             + "§0• 엔더진주: 방어막·음파무효화(좌클릭 해제)\n"
-                            + "§0• 웹슈터: 0~10★ 강화·초월, 스윙·당기기·새총",
+                            + "§0• 웹슈터: 강화(1★+) 시 스윙·당기기·새총",
                     "§b§l[소모품·쿨타임 5/5]\n"
                             + "§0• 네더의 별: 최대 64개 중첩, 우클릭 메테오(쿨타임 1분)\n"
                             + "§0• 근두운: NPC 다이아 64개, 다회성·우클릭 회수\n"
