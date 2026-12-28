@@ -150,7 +150,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final double ENDER_PEARL_SHIELD_RADIUS = 2.6;
     private static final double ENDER_PEARL_SONIC_REFLECT_DAMAGE = 12.0;
     private static final long CHORUS_SNEAK_CANCEL_MS = 3_000L;
-    private static final double WEB_BASE_RANGE = 36.0;
+    private static final double WEB_BASE_RANGE = 180.0;
     private static final long WEB_COOLDOWN_MS = 350L;
 
     private static final List<String> GIVE_ITEMS = List.of(
@@ -509,9 +509,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     }
 
     private double getWebMaxRange(int stars, boolean transcended) {
-        double base = (WEB_BASE_RANGE * 2.0) + stars * 2.0;
-        if (stars >= MAX_STARSSS) base += 16.0;
-        if (transcended) base += 12.0;
+        double base = WEB_BASE_RANGE + stars * 7.0;
+        if (stars >= MAX_STARSSS) base += 60.0;
+        if (transcended) base += 40.0;
         return base;
     }
 
@@ -613,18 +613,30 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             double dist = toAnchor.length();
 
             World world = player.getWorld();
-            int points = Math.min(36, Math.max(6, (int) (dist * 1.2)));
+            int points = Math.min(8, Math.max(3, (int) (dist * 0.35)));
             for (int i = 0; i <= points; i++) {
                 double t = (double) i / points;
                 Location pLoc = playerAnchor.clone().add(toAnchor.clone().multiply(t));
-                world.spawnParticle(swing.transcended() ? Particle.END_ROD : Particle.WHITE_ASH, pLoc, 1, 0.02, 0.02, 0.02, 0.0);
+                world.spawnParticle(Particle.WHITE_ASH, pLoc, 1, 0.0, 0.0, 0.0, 0.0);
             }
 
             boolean isTenStar = swing.stars() >= MAX_STARSSS;
+            int maxDuration = isTenStar ? 240 : 160;
+            int elapsedTicks = maxDuration - swing.ticksLeft();
+            boolean dangling = elapsedTicks >= 200;
+
             Vector vel = player.getVelocity();
             Vector dirToAnchor = dist > 1e-4 ? toAnchor.clone().normalize() : new Vector(0, 1, 0);
 
-            if (player.isSneaking()) {
+            if (dangling) {
+                vel.multiply(0.85);
+                if (dist > swing.ropeLength()) {
+                    vel.add(dirToAnchor.clone().multiply((dist - swing.ropeLength()) * 0.08));
+                }
+                if (vel.getY() < -0.1) {
+                    vel.setY(vel.getY() * 0.5);
+                }
+            } else if (player.isSneaking()) {
                 double pullPower = isTenStar ? 1.55 : 1.15;
                 Vector pull = dirToAnchor.clone().multiply(pullPower);
                 vel = vel.multiply(0.58).add(pull.multiply(0.30));
@@ -2608,9 +2620,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 return;
             }
 
-            if (hasAxe) {
-                triggerAxeSlam(player, loc);
-            } else {
+            if (hasAxe && player.isOnGround()) {
+                // 땅에서 Shift 눌렀을 때는 내리찍기 대신 메가 점프 준비(강하 방지)
+                return;
+            }
+            if (hasBoots) {
                 triggerBootsSlam(player, loc);
             }
         } else {
@@ -3104,6 +3118,22 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         int currentTick = Bukkit.getCurrentTick();
 
         if (event.getHand() != null && event.getHand() != EquipmentSlot.HAND) return;
+
+        // 도끼 허공/박힘 상태 모두 재우클릭 돌진 허용 (빈손 검사보다 최우선 배치)
+        ActiveVerticalAxe activeVertAxeTop = activeVerticalAxes.get(playerId);
+        if (activeVertAxeTop != null && !axeDashPendingRecall.contains(playerId)) {
+            Location axeLocTop = verticalAxeLocations.get(playerId);
+            if (axeLocTop == null && activeVertAxeTop.display().isValid()) {
+                axeLocTop = activeVertAxeTop.display().getLocation();
+            }
+            if (axeLocTop != null && axeLocTop.getWorld() != null && axeLocTop.getWorld().equals(player.getWorld())) {
+                event.setCancelled(true);
+                event.setUseInteractedBlock(org.bukkit.event.Event.Result.DENY);
+                event.setUseItemInHand(org.bukkit.event.Event.Result.DENY);
+                dashTowardThrownAxe(player, axeLocTop);
+                return;
+            }
+        }
 
         ItemStack handItem = player.getInventory().getItemInMainHand();
         if (handItem == null || handItem.getType().isAir()) return;
@@ -3802,8 +3832,12 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         } else if (isSpear(type)) {
             addBonus(meta, "attack_damage", stars * 2.2 + (transcended ? 10.0 : 0.0), AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
             addBonus(meta, "attack_speed", stars * 0.20, AttributeModifier.Operation.ADD_NUMBER, EquipmentSlotGroup.MAINHAND, stars);
+            if (type == Material.TRIDENT && stars > 0) {
+                meta.removeEnchant(Enchantment.RIPTIDE);
+                meta.addEnchant(Enchantment.LOYALTY, Math.min(3, Math.max(1, (stars + 2) / 3)), true);
+            }
             if (type == Material.TRIDENT && stars >= MAX_STARSSS) {
-                tenStarLines.add(ChatColor.AQUA + "10강 효과: 번개 · 감전 · 급류 대시");
+                tenStarLines.add(ChatColor.AQUA + "10강 효과: 번개 · 감전 · 급류 대시 (자동 충성)");
             } else if (stars >= MAX_STARSSS) {
                 tenStarLines.add(ChatColor.AQUA + "10강 효과: 초음파");
             }
