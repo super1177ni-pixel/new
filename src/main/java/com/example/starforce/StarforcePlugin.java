@@ -819,12 +819,32 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }
     }
 
+    
+    private ItemStack bowOrFallback(Player player, ItemStack handItem) {
+        if (handItem != null && handItem.getType() == Material.BOW) return handItem;
+        ItemStack main = player.getInventory().getItemInMainHand();
+        return (main != null && main.getType() == Material.BOW) ? main : handItem;
+    }
+
+
+    private boolean isYonduArrowItem(ItemStack item) {
+        if (item == null || item.getType().isAir()) return false;
+        if (item.getType() == Material.SPECTRAL_ARROW) return true;
+        if (item.hasItemMeta()) {
+            String special = item.getItemMeta().getPersistentDataContainer().get(specialItemKey, PersistentDataType.STRING);
+            if ("spectral_arrow".equals(special) || "yondubas".equals(special) || "yondu_arrow".equals(special)) return true;
+            String name = item.getItemMeta().getDisplayName();
+            if (name != null && (name.contains("유도 화살") || name.contains("유도화살") || name.contains("유도바스"))) return true;
+        }
+        return false;
+    }
+
     private boolean canUseHomingArrow(Player player, ItemStack bowOrArrow) {
         ItemStack bow = (bowOrArrow != null && bowOrArrow.getType() == Material.BOW)
                 ? bowOrArrow
                 : player.getInventory().getItemInMainHand();
         if (bow == null || bow.getType() != Material.BOW) return false;
-        return getStars(bow) >= MAX_STARSSS || isTranscended(bow);
+        return getStars(bow) > 0 || isTranscended(bow);
     }
 
     @EventHandler(priority = EventPriority.HIGH)
@@ -1409,7 +1429,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 case "enhance" -> createScroll("enhance", ChatColor.GOLD + "강화 주문서", "인챈트된 장비로 모루를 우클릭해 스타포스 강화", amount);
                 case "echo" -> createEchoShard(amount);
                 case "book", "magicbook" -> createMagicBookItem(amount);
-                case "spectral_arrow" -> createNamedMagicItem(Material.SPECTRAL_ARROW, ChatColor.AQUA + "분광 화살", "마법서로 각성 가능한 마법 아이템", amount, "spectral_arrow");
+                case "spectral_arrow" -> createNamedMagicItem(Material.SPECTRAL_ARROW, ChatColor.AQUA + "유도 화살", "전용 유도 화살 (활 발사 불가)", amount, "spectral_arrow");
                 case "ender_pearl" -> createNamedMagicItem(Material.ENDER_PEARL, ChatColor.DARK_PURPLE + "엔더 진주", "마법서로 각성 가능한 마법 아이템", amount, "ender_pearl");
                 case "nether_star" -> createNamedMagicItem(Material.NETHER_STAR, ChatColor.GOLD + "네더의 별", "마법서로 각성 가능한 마법 아이템", amount, "nether_star");
                 case "chorus" -> createChorusFruitItem(amount);
@@ -1477,7 +1497,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         recipes.add(createRecipe(createNimbusCloudItem(1), new ItemStack(Material.DIAMOND, 64)));
         recipes.add(createRecipe(createWebShooterItem(1), new ItemStack(Material.DIAMOND, 4)));
         recipes.add(createRecipe(createChorusFruitItem(1), new ItemStack(Material.DIAMOND, 1)));
-        recipes.add(createRecipe(createNamedMagicItem(Material.SPECTRAL_ARROW, ChatColor.AQUA + "분광 화살", "강화용 (10★/초월 활 전용)", 1, "spectral_arrow"), new ItemStack(Material.DIAMOND, 1)));
+        recipes.add(createRecipe(createNamedMagicItem(Material.SPECTRAL_ARROW, ChatColor.AQUA + "유도 화살", "전용 유도 화살 (활 발사 불가)", 1, "spectral_arrow"), new ItemStack(Material.DIAMOND, 1)));
         recipes.add(createRecipe(createNamedMagicItem(Material.ENDER_PEARL, ChatColor.DARK_PURPLE + "엔더 진주", "마법서로 각성 가능한 마법 아이템", 1, "ender_pearl"), new ItemStack(Material.DIAMOND, 1)));
         recipes.add(createRecipe(createNamedMagicItem(Material.NETHER_STAR, ChatColor.GOLD + "네더의 별", "마법서로 각성 가능한 마법 아이템", 1, "nether_star"), new ItemStack(Material.DIAMOND, 1)));
         recipes.add(createRecipe(createScroll("enchant", ChatColor.LIGHT_PURPLE + "마법부여 주문서", "마법부여대를 우클릭해 옵션 재설정", 1), new ItemStack(Material.DIAMOND, 1)));
@@ -2108,7 +2128,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
         ItemStack spectralStack = findSpectralArrowStack(player);
         boolean spectralEmpowered = isConsumableEmpowered(spectralStack);
-        if (spectralStack != null && spectralEmpowered) {
+        if (false && spectralStack != null && spectralEmpowered) {
             if (spectralStack.getAmount() <= 1) {
                 spectralStack.setType(Material.AIR);
             } else {
@@ -2118,7 +2138,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }
         int spectralStars = getStars(spectralStack);
         boolean spectralTranscended = isTranscended(spectralStack) || spectralEmpowered;
-        boolean bowTranscended = isTranscended(bow);
+        boolean bowTranscended = (bow != null && bow.getType() == Material.BOW) && isTranscended(bow);
         double yonduDamage = 3.5 + spectralStars * 0.4 + (spectralTranscended ? 2.5 : 0.0) + (bowTranscended ? 1.0 : 0.0);
 
         ItemStack displayItem = (spectralStack != null) ? spectralStack.clone() : new ItemStack(Material.SPECTRAL_ARROW);
@@ -2146,7 +2166,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 }
                 if (tick > YONDU_MAX_TICKS) {
                     recallYonduArrow(playerId, true);
-                    owner.sendMessage(ChatColor.GRAY + "[발광화살] 60초 제한 시간이 끝나 자동으로 회수되었습니다.");
+                    owner.sendMessage(ChatColor.GRAY + "[유도 화살] 60초가 지나 자동으로 회수되었습니다.");
                     if (self != null) self.cancel();
                     return;
                 }
@@ -2211,7 +2231,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private void recallYonduArrow(UUID playerId, boolean returnBow) {
         ActiveYonduArrow active = activeYonduArrows.remove(playerId);
         if (active == null) return;
-        active.task().cancel();
+        try { active.task().cancel(); } catch (Throwable ignored) {}
         if (active.display().isValid()) active.display().remove();
 
         Player player = Bukkit.getPlayer(playerId);
@@ -2335,6 +2355,32 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }
     }
 
+
+    @EventHandler(priority = EventPriority.HIGH)
+    public void onBowInfiniteLeftOrRightClick(PlayerInteractEvent event) {
+        Player player = event.getPlayer();
+        ItemStack hand = player.getInventory().getItemInMainHand();
+        if (hand == null || hand.getType() != Material.BOW) return;
+        if (event.getHand() != null && event.getHand() != EquipmentSlot.HAND) return;
+
+        Action action = event.getAction();
+        if (action == Action.RIGHT_CLICK_AIR || action == Action.RIGHT_CLICK_BLOCK) {
+            if (!player.getInventory().contains(Material.ARROW) && !player.getInventory().contains(Material.TIPPED_ARROW)) {
+                event.setCancelled(true);
+                Vector dir = player.getEyeLocation().getDirection().normalize().multiply(2.6);
+                Arrow arrow = player.launchProjectile(Arrow.class, dir);
+                arrow.setCritical(true);
+                arrow.setPickupStatus(AbstractArrow.PickupStatus.CREATIVE_ONLY);
+                int stars = getStars(hand);
+                arrow.setDamage(Math.max(BOW_MIN_BASE_DAMAGE, 6.0 + stars * BOW_DAMAGE_PER_STAR));
+                if (stars >= MAX_STARSSS || isTranscended(hand)) {
+                    arrow.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
+                }
+                player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ARROW_SHOOT, 1.0f, 1.0f);
+            }
+        }
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
     public void onBowShoot(EntityShootBowEvent event) {
         if (!(event.getEntity() instanceof Player player)) return;
@@ -2345,7 +2391,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         if (projEntity instanceof SpectralArrow
                 || (event.getConsumable() != null && event.getConsumable().getType() == Material.SPECTRAL_ARROW)) {
             event.setCancelled(true);
-            player.sendMessage(ChatColor.RED + "[활 제한] 활로는 발광 화살을 발사할 수 없습니다.");
+            player.sendMessage(ChatColor.RED + "[활 제한] 활로는 유도 화살을 발사할 수 없습니다.");
             return;
         }
 
@@ -3439,21 +3485,22 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         Integer lastYonduTick = lastYonduToggleTick.get(playerId);
         if (activeYonduArrows.containsKey(playerId)) {
             event.setCancelled(true);
+            event.setUseInteractedBlock(org.bukkit.event.Event.Result.DENY);
+            event.setUseItemInHand(org.bukkit.event.Event.Result.DENY);
             if (lastYonduTick == null || lastYonduTick != currentTick) {
                 lastYonduToggleTick.put(playerId, currentTick);
                 recallYonduArrow(playerId, true);
             }
             return;
         }
-        if (handItem.getType() == Material.SPECTRAL_ARROW || (handItem.getType() == Material.BOW && player.isSneaking())) {
-            if (!canUseHomingArrow(player, handItem)) {
-                player.sendMessage(ChatColor.YELLOW + "[유도 화살] 강화용 전용입니다. 10★ 또는 초월 활에서만 발사됩니다.");
-                return;
-            }
+        if (isYonduArrowItem(handItem) || (handItem.getType() == Material.BOW && player.isSneaking())) {
             if (lastYonduTick == null || lastYonduTick != currentTick) {
                 event.setCancelled(true);
+                event.setUseInteractedBlock(org.bukkit.event.Event.Result.DENY);
+                event.setUseItemInHand(org.bukkit.event.Event.Result.DENY);
                 lastYonduToggleTick.put(playerId, currentTick);
-                launchYonduArrow(player, handItem, player.getInventory().getHeldItemSlot());
+                ItemStack launchItem = handItem.getType() == Material.BOW ? bowOrFallback(player, handItem) : handItem;
+                launchYonduArrow(player, launchItem, player.getInventory().getHeldItemSlot());
                 return;
             }
         }
