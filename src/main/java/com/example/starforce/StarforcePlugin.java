@@ -2430,20 +2430,28 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             double spreadRad = transcendedBow ? Math.toRadians(9.5) : Math.toRadians(7.5);
             originalArrow.setFireTicks(Math.max(originalArrow.getFireTicks(), BOW_BURN_TICKS));
 
-            for (int i = 0; i < BOW_EXTRA_ARROW_COUNT; i++) {
-                double angle = (2.0 * Math.PI * i) / BOW_EXTRA_ARROW_COUNT;
-                Vector dir = forward.clone()
-                        .add(right.clone().multiply(Math.cos(angle) * Math.tan(spreadRad)))
-                        .add(up.clone().multiply(Math.sin(angle) * Math.tan(spreadRad)))
-                        .normalize()
-                        .multiply(speed);
+            int[] rowCounts = {1, 3, 5, 3, 1};
+            double stepRad = transcendedBow ? Math.toRadians(5.2) : Math.toRadians(4.2);
+            for (int rIdx = 0; rIdx < rowCounts.length; rIdx++) {
+                int cols = rowCounts[rIdx];
+                double yOffset = (rIdx - 2) * stepRad;
+                for (int cIdx = 0; cIdx < cols; cIdx++) {
+                    double xOffset = (cIdx - (cols - 1) / 2.0) * stepRad;
+                    if (rIdx == 2 && cIdx == 2) continue; // center is originalArrow
 
-                Arrow extra = player.launchProjectile(Arrow.class, dir);
-                extra.setDamage(totalArrowDamage * 0.55);
-                extra.setCritical(originalArrow.isCritical());
-                extra.setFireTicks(Math.max(originalArrow.getFireTicks(), BOW_BURN_TICKS));
-                extra.setPickupStatus(AbstractArrow.PickupStatus.CREATIVE_ONLY);
-                extra.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
+                    Vector dir = forward.clone()
+                            .add(right.clone().multiply(Math.tan(xOffset)))
+                            .add(up.clone().multiply(Math.tan(yOffset)))
+                            .normalize()
+                            .multiply(speed);
+
+                    Arrow extra = player.launchProjectile(Arrow.class, dir);
+                    extra.setDamage(totalArrowDamage);
+                    extra.setCritical(originalArrow.isCritical());
+                    extra.setFireTicks(Math.max(originalArrow.getFireTicks(), BOW_BURN_TICKS));
+                    extra.setPickupStatus(AbstractArrow.PickupStatus.CREATIVE_ONLY);
+                    extra.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
+                }
             }
         }
     }
