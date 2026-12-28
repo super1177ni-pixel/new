@@ -2356,6 +2356,47 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     }
 
 
+    private void spawnBowPattern(Player player, ItemStack bow, Arrow originalArrow, Vector baseDir, double speed, double totalArrowDamage) {
+        int stars = getStars(bow);
+        boolean transcendedBow = isTranscended(bow);
+        originalArrow.setDamage(totalArrowDamage);
+        originalArrow.setVelocity(baseDir.clone().multiply(speed));
+
+        if (stars >= MAX_STARSSS || transcendedBow) {
+            originalArrow.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
+            originalArrow.setFireTicks(Math.max(originalArrow.getFireTicks(), BOW_BURN_TICKS));
+
+            Vector forward = baseDir.clone().normalize();
+            Vector worldUp = Math.abs(forward.getY()) > 0.99 ? new Vector(0, 0, 1) : new Vector(0, 1, 0);
+            Vector right = forward.clone().crossProduct(worldUp).normalize();
+            Vector up = right.clone().crossProduct(forward).normalize();
+
+            int[] rowCounts = {1, 3, 5, 3, 1};
+            double stepRad = transcendedBow ? Math.toRadians(5.2) : Math.toRadians(4.2);
+            for (int rIdx = 0; rIdx < rowCounts.length; rIdx++) {
+                int cols = rowCounts[rIdx];
+                double yOffset = (rIdx - 2) * stepRad;
+                for (int cIdx = 0; cIdx < cols; cIdx++) {
+                    double xOffset = (cIdx - (cols - 1) / 2.0) * stepRad;
+                    if (rIdx == 2 && cIdx == 2) continue;
+
+                    Vector dir = forward.clone()
+                            .add(right.clone().multiply(Math.tan(xOffset)))
+                            .add(up.clone().multiply(Math.tan(yOffset)))
+                            .normalize()
+                            .multiply(speed);
+
+                    Arrow extra = player.launchProjectile(Arrow.class, dir);
+                    extra.setDamage(totalArrowDamage);
+                    extra.setCritical(originalArrow.isCritical());
+                    extra.setFireTicks(Math.max(originalArrow.getFireTicks(), BOW_BURN_TICKS));
+                    extra.setPickupStatus(AbstractArrow.PickupStatus.CREATIVE_ONLY);
+                    extra.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
+                }
+            }
+        }
+    }
+
     @EventHandler(priority = EventPriority.HIGH)
     public void onBowInfiniteLeftOrRightClick(PlayerInteractEvent event) {
         Player player = event.getPlayer();
@@ -2367,15 +2408,14 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         if (action == Action.RIGHT_CLICK_AIR || action == Action.RIGHT_CLICK_BLOCK) {
             if (!player.getInventory().contains(Material.ARROW) && !player.getInventory().contains(Material.TIPPED_ARROW)) {
                 event.setCancelled(true);
-                Vector dir = player.getEyeLocation().getDirection().normalize().multiply(2.6);
-                Arrow arrow = player.launchProjectile(Arrow.class, dir);
+                int stars = getStars(hand);
+                double speed = 2.6 * (1.0 + (stars * 0.04));
+                double totalDamage = Math.max(BOW_MIN_BASE_DAMAGE, 6.0 + stars * BOW_DAMAGE_PER_STAR) + (stars * BOW_DAMAGE_PER_STAR);
+                Vector dir = player.getEyeLocation().getDirection().normalize();
+                Arrow arrow = player.launchProjectile(Arrow.class, dir.clone().multiply(speed));
                 arrow.setCritical(true);
                 arrow.setPickupStatus(AbstractArrow.PickupStatus.CREATIVE_ONLY);
-                int stars = getStars(hand);
-                arrow.setDamage(Math.max(BOW_MIN_BASE_DAMAGE, 6.0 + stars * BOW_DAMAGE_PER_STAR));
-                if (stars >= MAX_STARSSS || isTranscended(hand)) {
-                    arrow.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
-                }
+                spawnBowPattern(player, hand, arrow, dir, speed, totalDamage);
                 player.getWorld().playSound(player.getLocation(), Sound.ENTITY_ARROW_SHOOT, 1.0f, 1.0f);
             }
         }
@@ -2415,45 +2455,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         double speed = originalArrow.getVelocity().length() * speedMultiplier;
 
         double totalArrowDamage = Math.max(originalArrow.getDamage(), BOW_MIN_BASE_DAMAGE) + bonusDamage;
-        originalArrow.setDamage(totalArrowDamage);
-        originalArrow.setVelocity(baseDir.clone().multiply(speed));
-
-        boolean transcendedBow = isTranscended(bow);
-        if (stars >= MAX_STARSSS || transcendedBow) {
-            originalArrow.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
-
-            Vector forward = baseDir.clone();
-            Vector worldUp = Math.abs(forward.getY()) > 0.99 ? new Vector(0, 0, 1) : new Vector(0, 1, 0);
-            Vector right = forward.clone().crossProduct(worldUp).normalize();
-            Vector up = right.clone().crossProduct(forward).normalize();
-
-            double spreadRad = transcendedBow ? Math.toRadians(9.5) : Math.toRadians(7.5);
-            originalArrow.setFireTicks(Math.max(originalArrow.getFireTicks(), BOW_BURN_TICKS));
-
-            int[] rowCounts = {1, 3, 5, 3, 1};
-            double stepRad = transcendedBow ? Math.toRadians(5.2) : Math.toRadians(4.2);
-            for (int rIdx = 0; rIdx < rowCounts.length; rIdx++) {
-                int cols = rowCounts[rIdx];
-                double yOffset = (rIdx - 2) * stepRad;
-                for (int cIdx = 0; cIdx < cols; cIdx++) {
-                    double xOffset = (cIdx - (cols - 1) / 2.0) * stepRad;
-                    if (rIdx == 2 && cIdx == 2) continue; // center is originalArrow
-
-                    Vector dir = forward.clone()
-                            .add(right.clone().multiply(Math.tan(xOffset)))
-                            .add(up.clone().multiply(Math.tan(yOffset)))
-                            .normalize()
-                            .multiply(speed);
-
-                    Arrow extra = player.launchProjectile(Arrow.class, dir);
-                    extra.setDamage(totalArrowDamage);
-                    extra.setCritical(originalArrow.isCritical());
-                    extra.setFireTicks(Math.max(originalArrow.getFireTicks(), BOW_BURN_TICKS));
-                    extra.setPickupStatus(AbstractArrow.PickupStatus.CREATIVE_ONLY);
-                    extra.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
-                }
-            }
-        }
+        spawnBowPattern(player, bow, originalArrow, baseDir, speed, totalArrowDamage);
     }
 
     @EventHandler
