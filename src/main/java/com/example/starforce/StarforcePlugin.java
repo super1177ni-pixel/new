@@ -143,6 +143,14 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final long SHIELD_REPAIR_PROMPT_TIMEOUT_TICKS = 600L;
     private static final long INFINITE_JUMP_COOLDOWN_MS = 160L;
     private static final long NETHER_STAR_COOLDOWN_MS = 60_000L;
+    private static final double ENDER_PEARL_SHIELD_RADIUS = 2.6;
+    private static final double ENDER_PEARL_SONIC_REFLECT_DAMAGE = 12.0;
+
+    private static final List<String> GIVE_ITEMS = List.of(
+            "enchant", "enhance", "echo", "book", "magicbook",
+            "spectral_arrow", "ender_pearl", "nether_star", "chorus", "nimbus"
+    );
+
     private static final List<PotionEffectType> HELMET_BAD_EFFECTS = List.of(
             PotionEffectType.POISON,
             PotionEffectType.WITHER,
@@ -157,6 +165,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final String ENCHANT_GUI_TITLE = ChatColor.DARK_PURPLE + "마법부여대 - 옵션 재설정";
     private static final String ENHANCE_GUI_TITLE = ChatColor.DARK_GRAY + "모루 - 스타포스 강화";
     private static final String TRANSCEND_GUI_TITLE = ChatColor.DARK_AQUA + "대장장이 작업대 - 초월석 강화";
+
     private NamespacedKey starKey;
     private NamespacedKey transcendKey;
     private NamespacedKey transcendSigKey;
@@ -167,24 +176,30 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private NamespacedKey tridentHitKey;
     private NamespacedKey traderNpcKey;
     private NamespacedKey chorusItemKey;
+    private NamespacedKey nimbusItemKey;
+    private NamespacedKey magicBookKey;
+    private NamespacedKey consumableEmpoweredKey;
+    private NamespacedKey guideBookKey;
+    private NamespacedKey specialItemKey;
+
     private final Map<UUID, BukkitTask> chorusStormTasks = new ConcurrentHashMap<>();
-    private final Set<UUID> mining3x3 = new HashSet<>();
-    private final Set<UUID> helmetEffectsApplied = new HashSet<>();
-    private final Map<UUID, Long> lastInfiniteJumpTimeMs = new HashMap<>();
+    private final Set<UUID> mining3x3 = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> helmetEffectsApplied = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, Long> lastInfiniteJumpTimeMs = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastNetherStarUseTimeMs = new ConcurrentHashMap<>();
-    private final Map<UUID, Long> lastSwordWaveTimeMs = new HashMap<>();
-    private final Map<UUID, Long> lastSpearSonicTimeMs = new HashMap<>();
-    private final Map<UUID, Long> lastTridentLightningTimeMs = new HashMap<>();
+    private final Map<UUID, Long> lastSwordWaveTimeMs = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> lastSpearSonicTimeMs = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> lastTridentLightningTimeMs = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastTridentRiptideDashMs = new ConcurrentHashMap<>();
-    private final Map<UUID, Long> lastTridentEquipBoltMs = new HashMap<>();
-    private final Map<UUID, Long> lastAxeThrowTimeMs = new HashMap<>();
-    private final Map<UUID, Long> lastBootsSlamTimeMs = new HashMap<>();
-    private final Map<UUID, Double> lastFallDistance = new HashMap<>();
-    private final Set<UUID> spearEffectGuard = new HashSet<>();
-    private final Set<UUID> lifestealGuard = new HashSet<>();
-    private final Set<UUID> reflectingShieldDamage = new HashSet<>();
-    private final Map<UUID, Set<UUID>> tridentFlightHitEntities = new HashMap<>();
-    private final Map<UUID, ActiveAxeThrow> activeAxeThrows = new HashMap<>();
+    private final Map<UUID, Long> lastTridentEquipBoltMs = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> lastAxeThrowTimeMs = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> lastBootsSlamTimeMs = new ConcurrentHashMap<>();
+    private final Map<UUID, Double> lastFallDistance = new ConcurrentHashMap<>();
+    private final Set<UUID> spearEffectGuard = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> lifestealGuard = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> reflectingShieldDamage = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, Set<UUID>> tridentFlightHitEntities = new ConcurrentHashMap<>();
+    private final Map<UUID, ActiveAxeThrow> activeAxeThrows = new ConcurrentHashMap<>();
     private final Map<UUID, ActiveVerticalAxe> activeVerticalAxes = new ConcurrentHashMap<>();
     private final Map<UUID, Location> verticalAxeLocations = new ConcurrentHashMap<>();
     private final Set<UUID> axeWarpFallImmune = ConcurrentHashMap.newKeySet();
@@ -194,7 +209,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private final Set<UUID> netherStarBlastImmune = ConcurrentHashMap.newKeySet();
     private final Set<UUID> pendingAxeGroundSlam = ConcurrentHashMap.newKeySet();
     private final Set<UUID> pendingBootsGroundSlam = ConcurrentHashMap.newKeySet();
-    private final Map<UUID, Integer> lastYonduToggleTick = new HashMap<>();
+    private final Map<UUID, Integer> lastYonduToggleTick = new ConcurrentHashMap<>();
     private final Map<UUID, ActiveYonduArrow> activeYonduArrows = new ConcurrentHashMap<>();
     private final Set<UUID> extraReviveArmed = ConcurrentHashMap.newKeySet();
     private final Map<UUID, UUID> extraRevivePromptTokens = new ConcurrentHashMap<>();
@@ -203,30 +218,20 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private final Map<UUID, UUID> shieldRepairPromptTokens = new ConcurrentHashMap<>();
     private final Map<UUID, BukkitTask> shieldRepairExpiryTasks = new ConcurrentHashMap<>();
     private final Set<UUID> shieldRepairConfirming = ConcurrentHashMap.newKeySet();
-    private static final double ENDER_PEARL_SHIELD_RADIUS = 2.6;
-    private static final double ENDER_PEARL_SONIC_REFLECT_DAMAGE = 12.0;
     private final Set<UUID> enderPearlShieldActive = ConcurrentHashMap.newKeySet();
     private final Set<UUID> nimbusActivePlayers = ConcurrentHashMap.newKeySet();
     private final Set<UUID> nimbusFallImmune = ConcurrentHashMap.newKeySet();
     private final Map<UUID, BukkitTask> nimbusTasks = new ConcurrentHashMap<>();
     private final Map<UUID, Float> nimbusPreviousFlySpeed = new ConcurrentHashMap<>();
-    private NamespacedKey nimbusItemKey;
-    private NamespacedKey magicBookKey;
-    private NamespacedKey consumableEmpoweredKey;
-    private NamespacedKey guideBookKey;
     private final Set<UUID> empoweredNimbusPlayers = ConcurrentHashMap.newKeySet();
     private final Set<UUID> empoweredEnderShieldPlayers = ConcurrentHashMap.newKeySet();
     private final Set<UUID> verticalAxeEmbedded = ConcurrentHashMap.newKeySet();
     private final Map<UUID, Long> verticalAxeEmbedTimeMs = new ConcurrentHashMap<>();
     private final Set<UUID> verticalAxeRecalling = ConcurrentHashMap.newKeySet();
-    private final Map<UUID, Long> lastSwordWaveMs = new HashMap<>();
-    private static final float AXE_EXPLOSION_POWER = 3.5f;
-    private final Set<UUID> pendingEmpoweredMeteorPlayers = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, Long> lastSwordWaveMs = new ConcurrentHashMap<>();
 
     private record ActiveAxeThrow(ItemDisplay display, BukkitTask task, ItemStack snapshot, int slot) {}
-
     private record ActiveVerticalAxe(ItemStack item, int slot, ItemDisplay display, BukkitTask task) {}
-
     private record ActiveYonduArrow(ItemStack bow, int slot, ItemDisplay display, BukkitTask task) {}
 
     private static final double[][] RATES = {
@@ -258,6 +263,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         this.magicBookKey = new NamespacedKey(this, "sf_magic_book");
         this.consumableEmpoweredKey = new NamespacedKey(this, "sf_consumable_empowered");
         this.guideBookKey = new NamespacedKey(this, "sf_guide_book_received");
+        this.specialItemKey = new NamespacedKey(this, "sf_item");
 
         Objects.requireNonNull(getCommand("sf")).setExecutor(this);
         Objects.requireNonNull(getCommand("sf")).setTabCompleter(this);
@@ -279,7 +285,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                     world.spawnParticle(Particle.SOUL_FIRE_FLAME, loc, 3, 0.15, 0.15, 0.15, 0.02);
 
                     Player shooter = (trident.getShooter() instanceof Player p) ? p : null;
-                    Set<UUID> hitSet = tridentFlightHitEntities.computeIfAbsent(trident.getUniqueId(), k -> new HashSet<>());
+                    Set<UUID> hitSet = tridentFlightHitEntities.computeIfAbsent(trident.getUniqueId(), k -> ConcurrentHashMap.newKeySet());
 
                     for (Entity entity : world.getNearbyEntities(loc, TRIDENT_FLIGHT_RADIUS, TRIDENT_FLIGHT_RADIUS, TRIDENT_FLIGHT_RADIUS)) {
                         if (!(entity instanceof LivingEntity target)) continue;
@@ -323,7 +329,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                         if (owner.equals(proj.getShooter())) continue;
                         Vector away = proj.getLocation().toVector().subtract(center.toVector());
                         if (away.lengthSquared() < 1e-4) away = owner.getLocation().getDirection().multiply(-1);
-                        proj.setVelocity(away.normalize().multiply(1.85));
+                        if (away.lengthSquared() > 1e-4) {
+                            proj.setVelocity(away.normalize().multiply(1.85));
+                        }
                         if (proj.getShooter() instanceof LivingEntity shooter && !shooter.getUniqueId().equals(ownerId)) {
                             shooter.damage(4.0, owner);
                         }
@@ -402,8 +410,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         chorusStormTasks.values().forEach(BukkitTask::cancel);
         chorusStormTasks.clear();
         axeArriveWatchTasks.values().forEach(BukkitTask::cancel);
+        axeArriveWatchTasks.clear();
         extraReviveExpiryTasks.values().forEach(BukkitTask::cancel);
+        extraReviveExpiryTasks.clear();
         shieldRepairExpiryTasks.values().forEach(BukkitTask::cancel);
+        shieldRepairExpiryTasks.clear();
         nimbusTasks.values().forEach(BukkitTask::cancel);
         nimbusTasks.clear();
         nimbusActivePlayers.clear();
@@ -763,7 +774,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }
 
         if (args.length == 0) {
-            player.sendMessage(ChatColor.YELLOW + "사용법: /sf give <enchant|enhance|echo|book> [개수] | /sf empower | /sf max | /sf setstar <0-10> | /sf transcend [설명] | /sf maxtranscend [설명] | /sf npc | /sf remove npc [반경|all] | /sf info");
+            player.sendMessage(ChatColor.YELLOW + "사용법: /sf give <" + String.join("|", GIVE_ITEMS) + "> [개수] | /sf empower | /sf max | /sf setstar <0-10> | /sf transcend [설명] | /sf maxtranscend [설명] | /sf npc | /sf remove npc [반경|all] | /sf info");
             return true;
         }
 
@@ -937,25 +948,29 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 } catch (NumberFormatException ignored) {}
             }
 
-            if (args[1].equalsIgnoreCase("enchant")) {
-                player.getInventory().addItem(createScroll("enchant", ChatColor.LIGHT_PURPLE + "마법부여 주문서", "마법부여대를 우클릭해 옵션 재설정", amount));
-                player.sendMessage(ChatColor.LIGHT_PURPLE + "마법부여 주문서 " + amount + "장을 지급했습니다.");
-            } else if (args[1].equalsIgnoreCase("enhance")) {
-                player.getInventory().addItem(createScroll("enhance", ChatColor.GOLD + "강화 주문서", "인챈트된 장비로 모루를 우클릭해 스타포스 강화", amount));
-                player.sendMessage(ChatColor.GOLD + "강화 주문서 " + amount + "장을 지급했습니다.");
-            } else if (args[1].equalsIgnoreCase("echo")) {
-                player.getInventory().addItem(createEchoShard(amount));
-                player.sendMessage(ChatColor.AQUA + "초월석 " + amount + "개를 지급했습니다.");
-            } else if (args[1].equalsIgnoreCase("book") || args[1].equalsIgnoreCase("magicbook")) {
-                player.getInventory().addItem(createMagicBookItem(amount));
-                player.sendMessage(ChatColor.LIGHT_PURPLE + "각성 마법서 " + amount + "권을 지급했습니다.");
-            } else {
-                player.sendMessage(ChatColor.YELLOW + "사용법: /sf give <enchant|enhance|echo|book> [개수]");
+            String key = args[1].toLowerCase(Locale.ROOT);
+            ItemStack item = switch (key) {
+                case "enchant" -> createScroll("enchant", ChatColor.LIGHT_PURPLE + "마법부여 주문서", "마법부여대를 우클릭해 옵션 재설정", amount);
+                case "enhance" -> createScroll("enhance", ChatColor.GOLD + "강화 주문서", "인챈트된 장비로 모루를 우클릭해 스타포스 강화", amount);
+                case "echo" -> createEchoShard(amount);
+                case "book", "magicbook" -> createMagicBookItem(amount);
+                case "spectral_arrow" -> createNamedMagicItem(Material.SPECTRAL_ARROW, ChatColor.AQUA + "분광 화살", "마법서로 각성 가능한 일회용 마법 아이템", amount, "spectral_arrow");
+                case "ender_pearl" -> createNamedMagicItem(Material.ENDER_PEARL, ChatColor.DARK_PURPLE + "엔더 진주", "마법서로 각성 가능한 일회용 마법 아이템", amount, "ender_pearl");
+                case "nether_star" -> createNamedMagicItem(Material.NETHER_STAR, ChatColor.GOLD + "네더의 별", "마법서로 각성 가능한 일회용 마법 아이템", amount, "nether_star");
+                case "chorus" -> createChorusFruitItem(amount);
+                case "nimbus" -> createNimbusCloudItem(amount);
+                default -> null;
+            };
+            if (item == null) {
+                player.sendMessage(ChatColor.YELLOW + "사용법: /sf give <" + String.join("|", GIVE_ITEMS) + "> [개수]");
+                return true;
             }
+            player.getInventory().addItem(item);
+            player.sendMessage(ChatColor.GREEN + key + " " + amount + "개를 지급했습니다.");
             return true;
         }
 
-        player.sendMessage(ChatColor.YELLOW + "사용법: /sf give <enchant|enhance|echo|book> [개수] | /sf empower | /sf max | /sf setstar <0-10> | /sf transcend [설명] | /sf maxtranscend [설명] | /sf npc | /sf remove npc [반경|all] | /sf info");
+        player.sendMessage(ChatColor.YELLOW + "사용법: /sf give <" + String.join("|", GIVE_ITEMS) + "> [개수] | /sf empower | /sf max | /sf setstar <0-10> | /sf transcend [설명] | /sf maxtranscend [설명] | /sf npc | /sf remove npc [반경|all] | /sf info");
         return true;
     }
 
@@ -1003,9 +1018,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         List<MerchantRecipe> recipes = new ArrayList<>();
         recipes.add(createRecipe(createChorusFruitItem(1), new ItemStack(Material.DIAMOND, 1)));
         recipes.add(createRecipe(createNimbusCloudItem(1), new ItemStack(Material.DIAMOND, 64)));
-        recipes.add(createRecipe(createNamedMagicItem(Material.SPECTRAL_ARROW, ChatColor.AQUA + "분광 화살", "마법서로 각성 가능한 일회용 마법 아이템", 1), new ItemStack(Material.DIAMOND, 1)));
-        recipes.add(createRecipe(createNamedMagicItem(Material.ENDER_PEARL, ChatColor.DARK_PURPLE + "엔더 진주", "마법서로 각성 가능한 일회용 마법 아이템", 1), new ItemStack(Material.DIAMOND, 1)));
-        recipes.add(createRecipe(createNamedMagicItem(Material.NETHER_STAR, ChatColor.GOLD + "네더의 별", "마법서로 각성 가능한 일회용 마법 아이템", 1), new ItemStack(Material.DIAMOND, 1)));
+        recipes.add(createRecipe(createNamedMagicItem(Material.SPECTRAL_ARROW, ChatColor.AQUA + "분광 화살", "마법서로 각성 가능한 일회용 마법 아이템", 1, "spectral_arrow"), new ItemStack(Material.DIAMOND, 1)));
+        recipes.add(createRecipe(createNamedMagicItem(Material.ENDER_PEARL, ChatColor.DARK_PURPLE + "엔더 진주", "마법서로 각성 가능한 일회용 마법 아이템", 1, "ender_pearl"), new ItemStack(Material.DIAMOND, 1)));
+        recipes.add(createRecipe(createNamedMagicItem(Material.NETHER_STAR, ChatColor.GOLD + "네더의 별", "마법서로 각성 가능한 일회용 마법 아이템", 1, "nether_star"), new ItemStack(Material.DIAMOND, 1)));
         recipes.add(createRecipe(createScroll("enchant", ChatColor.LIGHT_PURPLE + "마법부여 주문서", "마법부여대를 우클릭해 옵션 재설정", 1), new ItemStack(Material.DIAMOND, 1)));
         recipes.add(createRecipe(createScroll("enchant", ChatColor.LIGHT_PURPLE + "마법부여 주문서", "마법부여대를 우클릭해 옵션 재설정", 1), new ItemStack(Material.IRON_INGOT, 16)));
         recipes.add(createRecipe(createScroll("enhance", ChatColor.GOLD + "강화 주문서", "인챈트된 장비로 모루를 우클릭해 스타포스 강화", 1), new ItemStack(Material.DIAMOND, 5)));
@@ -1015,7 +1030,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         villager.setRecipes(recipes);
     }
 
-    private ItemStack createNamedMagicItem(Material material, String displayName, String loreLine, int amount) {
+    private ItemStack createNamedMagicItem(Material material, String displayName, String loreLine, int amount, String pdcKey) {
         ItemStack item = new ItemStack(material, Math.max(1, Math.min(64, amount)));
         ItemMeta meta = item.getItemMeta();
         if (meta != null) {
@@ -1024,6 +1039,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                     ChatColor.GRAY + loreLine,
                     ChatColor.YELLOW + "일회용 (근두운 제외)"
             ));
+            meta.getPersistentDataContainer().set(specialItemKey, PersistentDataType.STRING, pdcKey);
             if (material == Material.NETHER_STAR) {
                 meta.setMaxStackSize(64);
             }
@@ -1034,6 +1050,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
     private MerchantRecipe createRecipe(ItemStack result, ItemStack ingredient) {
         MerchantRecipe recipe = new MerchantRecipe(result, Integer.MAX_VALUE);
+        recipe.setUses(0);
+        recipe.setMaxUses(Integer.MAX_VALUE);
         recipe.setExperienceReward(false);
         recipe.addIngredient(ingredient);
         return recipe;
@@ -1351,6 +1369,10 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private void dashTowardThrownAxe(Player player, Location targetLoc) {
         UUID playerId = player.getUniqueId();
         Location from = player.getLocation();
+        if (targetLoc == null || targetLoc.getWorld() == null || !targetLoc.getWorld().equals(from.getWorld())) {
+            stopAxeArriveWatcher(playerId);
+            return;
+        }
 
         axeDashPendingRecall.add(playerId);
         axeWarpFallImmune.add(playerId);
@@ -1361,15 +1383,12 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         Vector toAxeInit = targetLoc.toVector().subtract(from.toVector());
         double distInit = toAxeInit.length();
         Location lookLoc = from.clone();
-        if (distInit > 0.05) {
-            lookLoc.setDirection(toAxeInit.clone().normalize());
+        if (distInit > 0.1) {
+            Vector dirInit = toAxeInit.clone().normalize();
+            lookLoc.setDirection(dirInit);
             player.teleport(lookLoc);
-        }
-        player.setSwimming(true);
-        player.setGliding(true);
-
-        if (distInit > 0.05) {
-            Vector dirInit = toAxeInit.normalize();
+            player.setSwimming(true);
+            player.setGliding(true);
             double speed = Math.min(3.8, Math.max(1.8, distInit * 0.28));
             Vector kick = dirInit.multiply(speed);
             kick.setY(Math.max(kick.getY(), 0.35));
@@ -1403,6 +1422,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
                 if (distSq <= AXE_ARRIVE_RADIUS_SQ || ticks >= 25) {
                     stopAxeArriveWatcher(playerId);
+                    verticalAxeLocations.remove(playerId);
                     owner.setSwimming(false);
                     owner.setGliding(false);
                     recallVerticalAxe(playerId, true);
@@ -1413,22 +1433,24 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                     return;
                 }
 
-                double d = toAxe.length();
-                Vector pull = toAxe.normalize().multiply(Math.min(3.6, Math.max(1.6, d * 0.35)));
-                pull.setY(Math.max(pull.getY(), 0.2));
-                owner.setSwimming(true);
-                owner.setGliding(true);
-                owner.setFallDistance(0f);
-                owner.setFireTicks(0);
-                owner.setVelocity(pull);
-                if (d <= 6.5) {
-                    Location snap = axeLoc.clone().subtract(0, 0.5, 0);
-                    snap.setYaw(owner.getLocation().getYaw());
-                    snap.setPitch(owner.getLocation().getPitch());
-                    owner.teleport(snap);
+                double d = Math.sqrt(distSq);
+                if (d > 0.1) {
+                    Vector pull = toAxe.normalize().multiply(Math.min(3.6, Math.max(1.6, d * 0.35)));
+                    pull.setY(Math.max(pull.getY(), 0.2));
+                    owner.setSwimming(true);
+                    owner.setGliding(true);
+                    owner.setFallDistance(0f);
+                    owner.setFireTicks(0);
+                    owner.setVelocity(pull);
+                    if (d <= 6.5) {
+                        Location snap = axeLoc.clone().subtract(0, 0.5, 0);
+                        snap.setYaw(owner.getLocation().getYaw());
+                        snap.setPitch(owner.getLocation().getPitch());
+                        owner.teleport(snap);
+                    }
+                    owner.getWorld().spawnParticle(Particle.FLAME, cur.clone().add(0, 0.8, 0), 6, 0.3, 0.3, 0.3, 0.08);
+                    owner.getWorld().spawnParticle(Particle.CLOUD, cur.clone().add(0, 0.8, 0), 4, 0.25, 0.25, 0.25, 0.04);
                 }
-                owner.getWorld().spawnParticle(Particle.FLAME, cur.clone().add(0, 0.8, 0), 6, 0.3, 0.3, 0.3, 0.08);
-                owner.getWorld().spawnParticle(Particle.CLOUD, cur.clone().add(0, 0.8, 0), 4, 0.25, 0.25, 0.25, 0.04);
             }
         }, 1L, 1L);
         axeArriveWatchTasks.put(playerId, watch);
@@ -2211,11 +2233,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         return leggings != null
                 && leggings.getType().name().endsWith("_LEGGINGS")
                 && getStars(leggings) >= MAX_STARSSS;
-    }
-
-    private boolean hasMaxStarBowInHand(Player player) {
-        ItemStack hand = player.getInventory().getItemInMainHand();
-        return hand.getType() == Material.BOW && getStars(hand) >= MAX_STARSSS;
     }
 
     private void syncChestplateMaxHealth(Player player) {
@@ -3095,9 +3112,22 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 ItemStack current = event.getCurrentItem();
                 if (isMagicBookItem(cursor) && isConsumableBookTarget(current)) {
                     event.setCancelled(true);
+                    // 단일 슬롯 / count=1 안전 처리
                     ItemStack upgraded = current.clone();
+                    upgraded.setAmount(1);
                     setConsumableEmpowered(upgraded, true);
-                    event.setCurrentItem(upgraded);
+
+                    if (current.getAmount() <= 1) {
+                        event.setCurrentItem(upgraded);
+                    } else {
+                        ItemStack remain = current.clone();
+                        remain.setAmount(current.getAmount() - 1);
+                        event.setCurrentItem(remain);
+                        HashMap<Integer, ItemStack> overflow = player.getInventory().addItem(upgraded);
+                        for (ItemStack drop : overflow.values()) {
+                            player.getWorld().dropItemNaturally(player.getLocation(), drop);
+                        }
+                    }
 
                     int left = cursor.getAmount() - 1;
                     if (left <= 0) {
@@ -3109,7 +3139,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                     }
                     player.updateInventory();
                     player.playSound(player.getLocation(), Sound.BLOCK_ENCHANTMENT_TABLE_USE, 1.0f, 1.35f);
-                    player.sendMessage(ChatColor.LIGHT_PURPLE + "[마법서] 1개를 소모해 " + current.getType().name() + "에 각성 능력을 부여했습니다!");
+                    player.sendMessage(ChatColor.LIGHT_PURPLE + "[마법서] 1개를 소모해 1개 아이템(" + current.getType().name() + ")에 각성 능력을 부여했습니다!");
                     return;
                 }
                 Bukkit.getScheduler().runTask(this, () -> {
@@ -3310,14 +3340,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         item.setItemMeta(meta);
     }
 
-    private ItemStack getEquippedShield(Player player) {
-        PlayerInventory inv = player.getInventory();
-        ItemStack main = inv.getItemInMainHand();
-        if (main.getType() == Material.SHIELD) return main;
-        ItemStack off = inv.getItemInOffHand();
-        return off.getType() == Material.SHIELD ? off : null;
-    }
-
     private ItemStack getEquippedTenStarShield(Player player) {
         PlayerInventory inv = player.getInventory();
         ItemStack main = inv.getItemInMainHand();
@@ -3508,7 +3530,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }
         if (args.length == 2) {
             return switch (args[0].toLowerCase(Locale.ROOT)) {
-                case "give" -> filterPrefix(List.of("enchant", "enhance", "echo", "book", "magicbook"), args[1]);
+                case "give" -> filterPrefix(GIVE_ITEMS, args[1]);
                 case "setstar" -> filterPrefix(List.of("0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"), args[1]);
                 case "remove" -> filterPrefix(List.of("npc"), args[1]);
                 case "revive", "repairshield" -> filterPrefix(List.of("yes", "no"), args[1]);
@@ -3542,6 +3564,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                     ChatColor.GOLD + "소모되지 않는 전용 근두운 (NPC 다이아 64개)"
             ));
             meta.getPersistentDataContainer().set(nimbusItemKey, PersistentDataType.BYTE, (byte) 1);
+            meta.getPersistentDataContainer().set(specialItemKey, PersistentDataType.STRING, "nimbus");
             item.setItemMeta(meta);
         }
         return item;
@@ -3659,14 +3682,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         return true;
     }
 
-    private double getStarTierRadius(int star) {
-        return 4.0 + star * 0.5;
-    }
-
-    private double getStarTierMultiplier(int star) {
-        return 1.0 + star * 0.1;
-    }
-
     private ItemStack createGuideBook() {
         ItemStack book = new ItemStack(Material.WRITTEN_BOOK);
         org.bukkit.inventory.meta.BookMeta meta = (org.bukkit.inventory.meta.BookMeta) book.getItemMeta();
@@ -3677,7 +3692,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             meta.addPage(
                     "§6§l[스타포스 가이드 1/5]\n"
                             + "§0• /sf info : 상태 확인\n"
-                            + "§0• /sf give <enchant|enhance|echo|book>\n"
+                            + "§0• /sf give <" + String.join("|", GIVE_ITEMS) + ">\n"
                             + "§0• /sf empower : 소모품 각성\n"
                             + "§0• /sf npc : 대장장이 소환\n"
                             + "§0• /sf guide : 가이드북 재지급",
@@ -3731,6 +3746,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                     ChatColor.DARK_GRAY + "각성 마법서로 강화 가능"
             ));
             meta.getPersistentDataContainer().set(chorusItemKey, PersistentDataType.BYTE, (byte) 1);
+            meta.getPersistentDataContainer().set(specialItemKey, PersistentDataType.STRING, "chorus");
             item.setItemMeta(meta);
         }
         return item;
