@@ -46,6 +46,7 @@ import org.bukkit.event.entity.EntityShootBowEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerItemConsumeEvent;
 import org.bukkit.event.player.PlayerItemDamageEvent;
 import org.bukkit.event.player.PlayerItemHeldEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
@@ -165,6 +166,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private NamespacedKey explosiveArrowKey;
     private NamespacedKey tridentHitKey;
     private NamespacedKey traderNpcKey;
+    private NamespacedKey chorusItemKey;
+    private final Map<UUID, BukkitTask> chorusStormTasks = new ConcurrentHashMap<>();
     private final Set<UUID> mining3x3 = new HashSet<>();
     private final Set<UUID> helmetEffectsApplied = new HashSet<>();
     private final Map<UUID, Long> lastInfiniteJumpTimeMs = new HashMap<>();
@@ -250,6 +253,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         this.explosiveArrowKey = new NamespacedKey(this, "explosive_arrow");
         this.tridentHitKey = new NamespacedKey(this, "trident_lightning_done");
         this.traderNpcKey = new NamespacedKey(this, "starforce_trader_npc");
+        this.chorusItemKey = new NamespacedKey(this, "sf_chorus_item");
         this.nimbusItemKey = new NamespacedKey(this, "nimbus_cloud_item");
         this.magicBookKey = new NamespacedKey(this, "sf_magic_book");
         this.consumableEmpoweredKey = new NamespacedKey(this, "sf_consumable_empowered");
@@ -395,6 +399,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }
         activeVerticalAxes.keySet().forEach(id -> recallVerticalAxeAnimated(id, false, false));
         activeYonduArrows.keySet().forEach(id -> recallYonduArrow(id, false));
+        chorusStormTasks.values().forEach(BukkitTask::cancel);
+        chorusStormTasks.clear();
         axeArriveWatchTasks.values().forEach(BukkitTask::cancel);
         extraReviveExpiryTasks.values().forEach(BukkitTask::cancel);
         shieldRepairExpiryTasks.values().forEach(BukkitTask::cancel);
@@ -995,7 +1001,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         villager.getPersistentDataContainer().set(traderNpcKey, PersistentDataType.BYTE, (byte) 1);
 
         List<MerchantRecipe> recipes = new ArrayList<>();
+        recipes.add(createRecipe(createChorusFruitItem(1), new ItemStack(Material.DIAMOND, 1)));
         recipes.add(createRecipe(createNimbusCloudItem(1), new ItemStack(Material.DIAMOND, 64)));
+        recipes.add(createRecipe(createNamedMagicItem(Material.SPECTRAL_ARROW, ChatColor.AQUA + "분광 화살", "마법서로 각성 가능한 일회용 마법 아이템", 1), new ItemStack(Material.DIAMOND, 1)));
+        recipes.add(createRecipe(createNamedMagicItem(Material.ENDER_PEARL, ChatColor.DARK_PURPLE + "엔더 진주", "마법서로 각성 가능한 일회용 마법 아이템", 1), new ItemStack(Material.DIAMOND, 1)));
+        recipes.add(createRecipe(createNamedMagicItem(Material.NETHER_STAR, ChatColor.GOLD + "네더의 별", "마법서로 각성 가능한 일회용 마법 아이템", 1), new ItemStack(Material.DIAMOND, 1)));
         recipes.add(createRecipe(createScroll("enchant", ChatColor.LIGHT_PURPLE + "마법부여 주문서", "마법부여대를 우클릭해 옵션 재설정", 1), new ItemStack(Material.DIAMOND, 1)));
         recipes.add(createRecipe(createScroll("enchant", ChatColor.LIGHT_PURPLE + "마법부여 주문서", "마법부여대를 우클릭해 옵션 재설정", 1), new ItemStack(Material.IRON_INGOT, 16)));
         recipes.add(createRecipe(createScroll("enhance", ChatColor.GOLD + "강화 주문서", "인챈트된 장비로 모루를 우클릭해 스타포스 강화", 1), new ItemStack(Material.DIAMOND, 5)));
@@ -1003,6 +1013,23 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         recipes.add(createRecipe(createEchoShard(1), new ItemStack(Material.DIAMOND, 32)));
         recipes.add(createRecipe(createEchoShard(1), new ItemStack(Material.NETHERITE_INGOT, 8)));
         villager.setRecipes(recipes);
+    }
+
+    private ItemStack createNamedMagicItem(Material material, String displayName, String loreLine, int amount) {
+        ItemStack item = new ItemStack(material, Math.max(1, Math.min(64, amount)));
+        ItemMeta meta = item.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName(displayName);
+            meta.setLore(List.of(
+                    ChatColor.GRAY + loreLine,
+                    ChatColor.YELLOW + "일회용 (근두운 제외)"
+            ));
+            if (material == Material.NETHER_STAR) {
+                meta.setMaxStackSize(64);
+            }
+            item.setItemMeta(meta);
+        }
+        return item;
     }
 
     private MerchantRecipe createRecipe(ItemStack result, ItemStack ingredient) {
@@ -2658,6 +2685,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
         UUID id = event.getPlayer().getUniqueId();
+        BukkitTask ct = chorusStormTasks.remove(id);
+        if (ct != null) ct.cancel();
         mining3x3.remove(id);
         helmetEffectsApplied.remove(id);
         enderPearlShieldActive.remove(id);
@@ -3580,7 +3609,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 || type == Material.WHITE_WOOL
                 || type == Material.GLOW_LICHEN
                 || type == Material.GLOW_INK_SAC
-                || isNimbusCloudItem(item);
+                || isNimbusCloudItem(item)
+                || isChorusFruitItem(item);
     }
 
     private boolean isConsumableEmpowered(ItemStack item) {
@@ -3688,5 +3718,76 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             player.getWorld().dropItemNaturally(player.getLocation(), extra);
         }
         player.sendMessage(ChatColor.AQUA + "[스타포스] 전체 규칙이 담긴 가이드북이 지급되었습니다.");
+    }
+
+    private ItemStack createChorusFruitItem(int amount) {
+        ItemStack item = new ItemStack(Material.CHORUS_FRUIT, Math.max(1, Math.min(64, amount)));
+        ItemMeta meta = item.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName(ChatColor.LIGHT_PURPLE + "" + ChatColor.BOLD + "천둥의 후렴과");
+            meta.setLore(List.of(
+                    ChatColor.GRAY + "섭취 시 1분 동안 주변 반경 20칸에",
+                    ChatColor.GRAY + "무작위 번개가 내리칩니다.",
+                    ChatColor.DARK_GRAY + "각성 마법서로 강화 가능"
+            ));
+            meta.getPersistentDataContainer().set(chorusItemKey, PersistentDataType.BYTE, (byte) 1);
+            item.setItemMeta(meta);
+        }
+        return item;
+    }
+
+    private boolean isChorusFruitItem(ItemStack item) {
+        if (item == null || item.getType() != Material.CHORUS_FRUIT || !item.hasItemMeta()) return false;
+        Byte tag = item.getItemMeta().getPersistentDataContainer().get(chorusItemKey, PersistentDataType.BYTE);
+        return tag != null && tag == (byte) 1;
+    }
+
+    @EventHandler
+    public void onChorusConsume(PlayerItemConsumeEvent event) {
+        ItemStack item = event.getItem();
+        if (!isChorusFruitItem(item)) return;
+
+        Player player = event.getPlayer();
+        UUID id = player.getUniqueId();
+        boolean empowered = isConsumableEmpowered(item);
+
+        player.getWorld().strikeLightningEffect(player.getLocation());
+        player.sendMessage(ChatColor.LIGHT_PURPLE + "천둥의 힘이 1분 동안 깃듭니다!" + (empowered ? " (각성)" : ""));
+
+        BukkitTask oldTask = chorusStormTasks.remove(id);
+        if (oldTask != null) oldTask.cancel();
+
+        final long endTime = System.currentTimeMillis() + 60_000L;
+        long periodTicks = empowered ? 10L : 15L;
+        double damage = empowered ? 10.0 : 5.0;
+
+        BukkitTask task = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            if (!player.isOnline() || player.isDead() || System.currentTimeMillis() >= endTime) {
+                BukkitTask removed = chorusStormTasks.remove(id);
+                if (removed != null) removed.cancel();
+                return;
+            }
+
+            Location baseLoc = player.getLocation();
+            World world = baseLoc.getWorld();
+            if (world == null) return;
+
+            double angle = ThreadLocalRandom.current().nextDouble(0, Math.PI * 2);
+            double dist = ThreadLocalRandom.current().nextDouble(2.0, 20.0);
+            double x = baseLoc.getX() + Math.cos(angle) * dist;
+            double z = baseLoc.getZ() + Math.sin(angle) * dist;
+            double y = world.getHighestBlockYAt((int) x, (int) z) + 1.0;
+
+            Location strikeLoc = new Location(world, x, y, z);
+            world.strikeLightningEffect(strikeLoc);
+
+            for (Entity entity : world.getNearbyEntities(strikeLoc, 3.0, 3.0, 3.0)) {
+                if (entity instanceof LivingEntity living && !entity.getUniqueId().equals(id)) {
+                    living.damage(damage, player);
+                }
+            }
+        }, 10L, periodTicks);
+
+        chorusStormTasks.put(id, task);
     }
 }
