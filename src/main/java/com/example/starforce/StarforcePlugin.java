@@ -148,7 +148,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final long NETHER_STAR_COOLDOWN_MS = 60_000L;
     private static final double ENDER_PEARL_SHIELD_RADIUS = 2.6;
     private static final double ENDER_PEARL_SONIC_REFLECT_DAMAGE = 12.0;
-    private static final long CHORUS_SNEAK_CANCEL_MS = 3_000L;
+    private static final long CHORUS_SNEAK_CANCEL_MS = 10_000L;
     private static final double WEB_BASE_RANGE = 180.0;
     private static final long WEB_COOLDOWN_MS = 350L;
 
@@ -296,8 +296,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         this.specialItemKey = new NamespacedKey(this, "sf_item");
         this.webShooterKey = new NamespacedKey(this, "sf_web_shooter");
 
-        Objects.requireNonNull(getCommand("sf")).setExecutor(this);
-        Objects.requireNonNull(getCommand("sf")).setTabCompleter(this);
+        PluginCommand sfCmd = getCommand("sf");
+        if (sfCmd != null) {
+            sfCmd.setExecutor(this);
+            sfCmd.setTabCompleter(this);
+        }
         Bukkit.getPluginManager().registerEvents(this, this);
         Bukkit.getOnlinePlayers().forEach(p -> {
             syncChestplateMaxHealth(p);
@@ -636,7 +639,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         Location eye = player.getEyeLocation();
         Vector dir = eye.getDirection().normalize();
         RayTraceResult hit = player.getWorld().rayTraceBlocks(eye, dir, maxRange);
-        if (hit == null || hit.getHitPosition() == null) {
+        if (hit == null) {
             player.sendMessage(ChatColor.GRAY + "[웹슈터] 닿을 수 있는 블록이 없습니다.");
             return;
         }
@@ -2543,8 +2546,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     }
 
     private void launchTranscendCrescentBarrage(Player player) {
-        World world = player.getWorld();
-        world.playSound(player.getLocation(), Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1.2f, 0.75f);
+        player.getWorld().playSound(player.getLocation(), Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1.2f, 0.75f);
 
         for (int burst = 0; burst < CRESCENT_WAVE_BURSTS; burst++) {
             final double yawOffset = (burst % 2 == 0) ? -1.0 : 1.0;
