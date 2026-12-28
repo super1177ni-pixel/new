@@ -75,11 +75,12 @@ import org.bukkit.util.Vector;
 import org.joml.AxisAngle4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
-
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicReference;
+import org.bukkit.event.entity.CreatureSpawnEvent;
+import java.util.Collection;
 
 public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabCompleter, Listener {
 
@@ -182,6 +183,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private NamespacedKey explosiveArrowKey;
     private NamespacedKey tridentHitKey;
     private NamespacedKey traderNpcKey;
+    private StarforceShopSafeZoneListener shopSafeZoneListener;
     private NamespacedKey chorusItemKey;
     private NamespacedKey nimbusItemKey;
     private NamespacedKey magicBookKey;
@@ -204,6 +206,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private final Map<UUID, Long> lastAxeThrowTimeMs = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastAxeSneakTimeMs = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastAxeMegaJumpTimeMs = new ConcurrentHashMap<>();
+    private final Set<UUID> axeMegaJumpShiftLock = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> axeMegaJumpAirborne = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, BukkitTask> axeMegaJumpStormTasks = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastBootsSlamTimeMs = new ConcurrentHashMap<>();
     private final Map<UUID, Double> lastFallDistance = new ConcurrentHashMap<>();
     private final Set<UUID> spearEffectGuard = ConcurrentHashMap.newKeySet();
@@ -282,6 +287,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         this.explosiveArrowKey = new NamespacedKey(this, "explosive_arrow");
         this.tridentHitKey = new NamespacedKey(this, "trident_lightning_done");
         this.traderNpcKey = new NamespacedKey(this, "starforce_trader_npc");
+        this.shopSafeZoneListener = new StarforceShopSafeZoneListener(this, this.traderNpcKey);
+        Bukkit.getPluginManager().registerEvents(this.shopSafeZoneListener, this);
         this.chorusItemKey = new NamespacedKey(this, "sf_chorus_item");
         this.nimbusItemKey = new NamespacedKey(this, "nimbus_cloud_item");
         this.magicBookKey = new NamespacedKey(this, "sf_magic_book");
@@ -443,6 +450,10 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }
         activeVerticalAxes.keySet().forEach(id -> recallVerticalAxeAnimated(id, false, false));
         activeYonduArrows.keySet().forEach(id -> recallYonduArrow(id, false));
+        axeMegaJumpStormTasks.values().forEach(BukkitTask::cancel);
+        axeMegaJumpStormTasks.clear();
+        axeMegaJumpShiftLock.clear();
+        axeMegaJumpAirborne.clear();
         activeWebSwings.clear();
         webFallImmune.clear();
         webShockwaveGuard.clear();
@@ -685,6 +696,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
     private void tryAxeMegaJump(Player player) {
         UUID id = player.getUniqueId();
+        if (axeMegaJumpShiftLock.contains(id) || axeMegaJumpAirborne.contains(id)) return;
+
         ItemStack hand = player.getInventory().getItemInMainHand();
         if (!hand.getType().name().endsWith("_AXE") || getStars(hand) < MAX_STARSSS) return;
 
@@ -697,6 +710,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         lastAxeMegaJumpTimeMs.put(id, now);
         lastAxeSneakTimeMs.remove(id);
 
+        axeMegaJumpShiftLock.add(id);
+        axeMegaJumpAirborne.add(id);
         pendingAxeGroundSlam.remove(id);
         pendingBootsGroundSlam.remove(id);
         axeWarpFallImmune.add(id);
@@ -704,12 +719,84 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
         Vector forward = player.getLocation().getDirection().setY(0);
         if (forward.lengthSquared() < 1e-4) forward = new Vector(0, 0, 1);
-        double powerY = isTranscended(hand) ? 1.55 : 1.32;
-        Vector jumpVel = forward.normalize().multiply(0.95).setY(powerY);
-        player.setVelocity(jumpVel);
+        double powerY = isTranscended(hand) ? 3.55 : 3.25;
+        player.setVelocity(forward.normalize().multiply(1.15).setY(powerY));
         player.setFallDistance(0f);
         player.getWorld().playSound(player.getLocation(), Sound.ENTITY_WIND_CHARGE_WIND_BURST, 1.15f, 0.9f);
-        player.getWorld().spawnParticle(Particle.CLOUD, player.getLocation(), 18, 0.45, 0.15, 0.45, 0.08);
+
+        BukkitTask old = axeMegaJumpStormTasks.remove(id);
+        if (old != null) old.cancel();
+
+        final long expireAt = now + 4500L;
+        BukkitTask task = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            Player p = Bukkit.getPlayer(id);
+            if (p == null || !p.isOnline() || p.isDead() || System.currentTimeMillis() > expireAt) {
+                stopAxeMegaJumpStorm(id, false);
+                return;
+            }
+            Location loc = p.getLocation();
+            World w = p.getWorld();
+            w.strikeLightningEffect(loc);
+            for (int i = 0; i < 3; i++) {
+                double ang = ThreadLocalRandom.current().nextDouble(0, Math.PI * 2);
+                double r = ThreadLocalRandom.current().nextDouble(2.0, 8.0);
+                w.strikeLightningEffect(loc.clone().add(Math.cos(ang) * r, 0, Math.sin(ang) * r));
+            }
+            w.spawnParticle(Particle.FLAME, loc, 60, 2.5, 1.4, 2.5, 0.2);
+            if (p.isOnGround() && p.getVelocity().getY() <= 0.05) {
+                stopAxeMegaJumpStorm(id, true);
+            }
+        }, 2L, 3L);
+        axeMegaJumpStormTasks.put(id, task);
+    }
+
+    private void stopAxeMegaJumpStorm(UUID id, boolean slamOnLand) {
+        BukkitTask t = axeMegaJumpStormTasks.remove(id);
+        if (t != null) t.cancel();
+        axeMegaJumpAirborne.remove(id);
+
+        Player p = Bukkit.getPlayer(id);
+        if (p != null && p.isOnline() && slamOnLand) {
+            Location c = p.getLocation();
+            triggerAxeSlam(p, c);
+            for (int i = 0; i < 8; i++) {
+                double ang = (2.0 * Math.PI * i) / 8.0;
+                p.getWorld().strikeLightningEffect(c.clone().add(Math.cos(ang) * 6.0, 0, Math.sin(ang) * 6.0));
+            }
+        }
+    }
+
+    private boolean canUseHomingArrow(Player player, ItemStack bowOrArrow) {
+        ItemStack bow = (bowOrArrow != null && bowOrArrow.getType() == Material.BOW)
+                ? bowOrArrow
+                : player.getInventory().getItemInMainHand();
+        if (bow == null || bow.getType() != Material.BOW) return false;
+        return getStars(bow) >= MAX_STARSSS || isTranscended(bow);
+    }
+
+    @EventHandler(priority = EventPriority.HIGH)
+    public void onLeftClickForgeArrow(PlayerInteractEvent event) {
+        Action action = event.getAction();
+        if (action != Action.LEFT_CLICK_AIR && action != Action.LEFT_CLICK_BLOCK) return;
+        if (event.getHand() != null && event.getHand() != EquipmentSlot.HAND) return;
+
+        Player player = event.getPlayer();
+        ItemStack hand = player.getInventory().getItemInMainHand();
+        if (hand == null || hand.getType().isAir()) return;
+
+        if (hand.getType() == Material.ANVIL || hand.getType() == Material.CHIPPED_ANVIL || hand.getType() == Material.DAMAGED_ANVIL) {
+            if (!hand.hasItemMeta()) return;
+            String special = hand.getItemMeta().getPersistentDataContainer().get(specialItemKey, PersistentDataType.STRING);
+            if (!"forge_arrow".equals(special)) return;
+
+            event.setCancelled(true);
+            Vector dir = player.getEyeLocation().getDirection().normalize().multiply(2.1);
+            Arrow arrow = player.launchProjectile(Arrow.class, dir);
+            arrow.setCritical(true);
+            arrow.setPickupStatus(AbstractArrow.PickupStatus.DISALLOWED);
+            arrow.getPersistentDataContainer().set(explosiveArrowKey, PersistentDataType.BYTE, (byte) 1);
+            player.getWorld().playSound(player.getLocation(), Sound.BLOCK_ANVIL_PLACE, 1.0f, 1.15f);
+        }
     }
 
     private void syncHelmetNightVision(Player player) {
@@ -1188,6 +1275,12 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             player.sendMessage(ChatColor.GREEN + "스타포스 대장장이 주민을 소환했습니다. (근두운 최상단 판매)");
             return true;
         }
+            if (args[0].equalsIgnoreCase("shop")) {
+                Location spawnLoc = StarforceShopSafeZoneListener.getFrontLocation(player, 2.5);
+                spawnStarforceTrader(spawnLoc);
+                player.sendMessage(ChatColor.GREEN + "눈앞에 스타포스 대장장이 NPC를 소환했습니다! (반경 10블록 안전구역)");
+                return true;
+            }
 
         if (args[0].equalsIgnoreCase("remove") && args.length >= 2 && args[1].equalsIgnoreCase("npc")) {
             boolean all = args.length >= 3 && args[2].equalsIgnoreCase("all");
@@ -1310,7 +1403,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         recipes.add(createRecipe(createNimbusCloudItem(1), new ItemStack(Material.DIAMOND, 64)));
         recipes.add(createRecipe(createWebShooterItem(1), new ItemStack(Material.DIAMOND, 4)));
         recipes.add(createRecipe(createChorusFruitItem(1), new ItemStack(Material.DIAMOND, 1)));
-        recipes.add(createRecipe(createNamedMagicItem(Material.SPECTRAL_ARROW, ChatColor.AQUA + "분광 화살", "마법서로 각성 가능한 마법 아이템", 1, "spectral_arrow"), new ItemStack(Material.DIAMOND, 1)));
+        recipes.add(createRecipe(createNamedMagicItem(Material.SPECTRAL_ARROW, ChatColor.AQUA + "분광 화살", "강화용 (10★/초월 활 전용)", 1, "spectral_arrow"), new ItemStack(Material.DIAMOND, 1)));
         recipes.add(createRecipe(createNamedMagicItem(Material.ENDER_PEARL, ChatColor.DARK_PURPLE + "엔더 진주", "마법서로 각성 가능한 마법 아이템", 1, "ender_pearl"), new ItemStack(Material.DIAMOND, 1)));
         recipes.add(createRecipe(createNamedMagicItem(Material.NETHER_STAR, ChatColor.GOLD + "네더의 별", "마법서로 각성 가능한 마법 아이템", 1, "nether_star"), new ItemStack(Material.DIAMOND, 1)));
         recipes.add(createRecipe(createScroll("enchant", ChatColor.LIGHT_PURPLE + "마법부여 주문서", "마법부여대를 우클릭해 옵션 재설정", 1), new ItemStack(Material.DIAMOND, 1)));
@@ -2628,6 +2721,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 triggerBootsSlam(player, loc);
             }
         } else {
+            axeMegaJumpShiftLock.remove(playerId);
             BukkitTask cancelTask = chorusSneakCancelTasks.remove(playerId);
             if (cancelTask != null) cancelTask.cancel();
         }
@@ -3274,6 +3368,10 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             return;
         }
         if (handItem.getType() == Material.SPECTRAL_ARROW || (handItem.getType() == Material.BOW && player.isSneaking())) {
+            if (!canUseHomingArrow(player, handItem)) {
+                player.sendMessage(ChatColor.YELLOW + "[유도 화살] 강화용 전용입니다. 10★ 또는 초월 활에서만 발사됩니다.");
+                return;
+            }
             if (lastYonduTick == null || lastYonduTick != currentTick) {
                 event.setCancelled(true);
                 lastYonduToggleTick.put(playerId, currentTick);
@@ -4206,6 +4304,158 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     public void onChorusConsume(PlayerItemConsumeEvent event) {
         if (isChorusFruitItem(event.getItem())) {
             event.setCancelled(true);
+        }
+    }
+
+    /**
+     * StarforcePlugin-merged_6.java 용 확장 리스너:
+     * 1. /sf shop 실행 시 눈앞(2.5블록 앞, 시선 반대 방향)에 스타포스 대장장이 주민 NPC 소환
+     * 2. 상인 NPC 반경 10블록 이내 전투(PvP/PvE/투사체/폭발/피해) 전면 금지
+     * 3. 상인 NPC 반경 10블록 이내 비플레이어 엔티티 스폰 차단 및 접근 시 외부로 밀어내기
+     */
+    public static class StarforceShopSafeZoneListener implements Listener {
+
+        public static final double SAFE_ZONE_RADIUS = 10.0;
+        private static final double SAFE_ZONE_RADIUS_SQ = SAFE_ZONE_RADIUS * SAFE_ZONE_RADIUS;
+
+        private final JavaPlugin plugin;
+        private final NamespacedKey traderNpcKey;
+
+        public StarforceShopSafeZoneListener(JavaPlugin plugin, NamespacedKey traderNpcKey) {
+            this.plugin = plugin;
+            this.traderNpcKey = traderNpcKey;
+            startEntityRepelTask();
+        }
+
+        /**
+         * 플레이어 눈앞 2.5블록 위치(플레이어를 바라보는 방향)를 계산해 반환합니다.
+         * StarforcePlugin.onCommand() 에서 "shop" 서브커맨드 처리 시 spawnStarforceTrader() 에 넘겨 사용하세요.
+         *
+         * 예시:
+         *   if (args[0].equalsIgnoreCase("shop")) {
+         *       Location spawnLoc = StarforceShopSafeZoneListener.getFrontLocation(player, 2.5);
+         *       spawnStarforceTrader(spawnLoc);
+         *       player.sendMessage(ChatColor.GREEN + "눈앞에 스타포스 대장장이 NPC를 소환했습니다! (반경 10블록 안전구역)");
+         *       return true;
+         *   }
+         */
+        public static Location getFrontLocation(Player player, double distance) {
+            Location eye = player.getLocation().clone();
+            Vector forward = eye.getDirection().setY(0);
+            if (forward.lengthSquared() < 1e-4) {
+                forward = new Vector(0, 0, 1);
+            }
+            forward.normalize();
+
+            Location spawnLoc = eye.add(forward.multiply(distance));
+            spawnLoc.setY(player.getLocation().getY());
+            // 소환된 NPC가 플레이어를 마주 보도록 Yaw 회전
+            spawnLoc.setYaw(player.getLocation().getYaw() + 180.0f);
+            spawnLoc.setPitch(0.0f);
+            return spawnLoc;
+        }
+
+        /**
+         * 주어진 좌표가 스타포스 대장장이 주민 NPC 반경 10블록 안전구역 내인지 확인합니다.
+         */
+        public boolean isInShopSafeZone(Location loc) {
+            if (loc == null || loc.getWorld() == null) return false;
+            World world = loc.getWorld();
+            Collection<Entity> nearby = world.getNearbyEntities(loc, SAFE_ZONE_RADIUS, SAFE_ZONE_RADIUS, SAFE_ZONE_RADIUS);
+            for (Entity entity : nearby) {
+                if (isStarforceTrader(entity)) {
+                    if (entity.getLocation().distanceSquared(loc) <= SAFE_ZONE_RADIUS_SQ) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        public boolean isStarforceTrader(Entity entity) {
+            if (!(entity instanceof Villager villager)) return false;
+            Byte tag = villager.getPersistentDataContainer().get(traderNpcKey, PersistentDataType.BYTE);
+            return tag != null && tag == (byte) 1;
+        }
+
+        // 1) 반경 10블록 이내 전투(엔티티 간 피해 및 투사체 공격) 금지
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
+        public void onCombatInSafeZone(EntityDamageByEntityEvent event) {
+            Entity victim = event.getEntity();
+            Entity damager = event.getDamager();
+            if (damager instanceof Projectile proj && proj.getShooter() instanceof Entity shooter) {
+                damager = shooter;
+            }
+
+            if (isInShopSafeZone(victim.getLocation()) || isInShopSafeZone(damager.getLocation())) {
+                event.setCancelled(true);
+                if (damager instanceof Player player) {
+                    player.sendMessage(ChatColor.RED + "[안전구역] 스타포스 상점 반경 10블록 이내에서는 전투할 수 없습니다.");
+                }
+            }
+        }
+
+        // 2) 반경 10블록 이내 폭발/화염 등 플레이어 및 NPC 피해 보호
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
+        public void onDamageInSafeZone(EntityDamageEvent event) {
+            Entity entity = event.getEntity();
+            if (isStarforceTrader(entity)) {
+                event.setCancelled(true);
+                return;
+            }
+            if (entity instanceof Player && isInShopSafeZone(entity.getLocation())) {
+                EntityDamageEvent.DamageCause cause = event.getCause();
+                if (cause == EntityDamageEvent.DamageCause.ENTITY_EXPLOSION
+                        || cause == EntityDamageEvent.DamageCause.BLOCK_EXPLOSION
+                        || cause == EntityDamageEvent.DamageCause.FIRE
+                        || cause == EntityDamageEvent.DamageCause.FIRE_TICK
+                        || cause == EntityDamageEvent.DamageCause.LIGHTNING
+                        || cause == EntityDamageEvent.DamageCause.SONIC_BOOM) {
+                    event.setCancelled(true);
+                }
+            }
+        }
+
+        // 3) 반경 10블록 이내 비플레이어 생명체(몬스터·동물·주민 등) 스폰 차단
+        @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+        public void onCreatureSpawnInSafeZone(CreatureSpawnEvent event) {
+            LivingEntity entity = event.getEntity();
+            if (entity instanceof Player) return;
+            // 플러그인 명령어(CUSTOM)로 소환하는 대장장이 NPC는 허용
+            if (event.getSpawnReason() == CreatureSpawnEvent.SpawnReason.CUSTOM) return;
+
+            if (isInShopSafeZone(event.getLocation())) {
+                event.setCancelled(true);
+            }
+        }
+
+        // 4) 이미 스폰되어 반경 10블록 안으로 걸어 들어온 비플레이어 엔티티를 바깥으로 밀어냄 (10틱 주기)
+        private void startEntityRepelTask() {
+            Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+                for (World world : Bukkit.getWorlds()) {
+                    for (Villager villager : world.getEntitiesByClass(Villager.class)) {
+                        if (!isStarforceTrader(villager)) continue;
+                        Location center = villager.getLocation();
+
+                        for (Entity entity : world.getNearbyEntities(center, SAFE_ZONE_RADIUS, SAFE_ZONE_RADIUS, SAFE_ZONE_RADIUS)) {
+                            if (entity instanceof Player) continue;
+                            if (isStarforceTrader(entity)) continue;
+                            if (!(entity instanceof LivingEntity)) continue;
+
+                            Location eLoc = entity.getLocation();
+                            double distSq = eLoc.distanceSquared(center);
+                            if (distSq > SAFE_ZONE_RADIUS_SQ) continue;
+
+                            Vector away = eLoc.toVector().subtract(center.toVector());
+                            away.setY(0.15);
+                            if (away.lengthSquared() < 1e-4) {
+                                away = new Vector(1, 0.15, 0);
+                            }
+                            entity.setVelocity(away.normalize().multiply(0.85));
+                        }
+                    }
+                }
+            }, 10L, 10L);
         }
     }
 }
