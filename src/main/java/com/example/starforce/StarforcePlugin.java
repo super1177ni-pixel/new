@@ -59,6 +59,7 @@ import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRiptideEvent;
 import org.bukkit.event.player.PlayerToggleFlightEvent;
 import org.bukkit.event.player.PlayerToggleSneakEvent;
+import org.bukkit.event.player.PlayerToggleSprintEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.EquipmentSlotGroup;
 import org.bukkit.inventory.Inventory;
@@ -102,6 +103,15 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final double TRIDENT_FLIGHT_DAMAGE = 9.0;
     private static final double SPEAR_SUCCESS_MULTIPLIER = 0.65;
     private static final long SPEAR_RIGHT_CLICK_COOLDOWN_MS = 750L;
+    private static final long SPEAR_LANCE_COOLDOWN_MS = 1800L;
+    private static final double SPEAR_LANCE_RANGE = 13.0;
+    private static final double SPEAR_LANCE_DAMAGE = 34.0;
+    private static final long SPEAR_GROUND_SLAM_COOLDOWN_MS = 2200L;
+    private static final double SPEAR_GROUND_SLAM_RADIUS = 8.0;
+    private static final double SPEAR_GROUND_SLAM_DAMAGE = 32.0;
+    private static final double BOOTS_BLINK_DISTANCE = 6.5;
+    private static final long BOOTS_BLINK_COOLDOWN_MS = 1200L;
+    private static final long BOOTS_SPRINT_TAP_WINDOW_MS = 600L;
     private static final long TRIDENT_RIGHT_CLICK_COOLDOWN_MS = 750L;
     private static final long TRIDENT_RIPTIDE_DASH_COOLDOWN_MS = 900L;
     private static final long AXE_BOOMERANG_COOLDOWN_MS = 1300L;
@@ -211,6 +221,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private final Set<UUID> axeMegaJumpAirborne = ConcurrentHashMap.newKeySet();
     private final Map<UUID, BukkitTask> axeMegaJumpStormTasks = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastBootsSlamTimeMs = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> lastSpearLanceMs = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> lastSpearGroundSlamMs = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> lastBootsBlinkMs = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> lastSprintStartMs = new ConcurrentHashMap<>();
+    private final Map<UUID, Integer> sprintTapCount = new ConcurrentHashMap<>();
     private final Map<UUID, Double> lastFallDistance = new ConcurrentHashMap<>();
     private final Set<UUID> spearEffectGuard = ConcurrentHashMap.newKeySet();
     private final Set<UUID> lifestealGuard = ConcurrentHashMap.newKeySet();
@@ -1468,7 +1483,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         if (name.endsWith("_AXE")) return "투척 번개 낙뢰 + 화염 내리찍기/폭발 강화";
         if (name.equals("MACE")) return "철퇴 공격력·공격속도 대폭 강화";
         if (type == Material.TRIDENT) return "번개(18) · 궤적 감전(9) · 토르 급류 대시 강화";
-        if (isPlainSpear(type)) return "워든 초음파(40, 반경 7.0) 위력 강화";
+        if (isPlainSpear(type)) return "워든 초음파(40) · 관통 돌진(Shift+우클릭) · 지면 꽂기 충격 고리 강화";
         if (type == Material.BOW) return "25발 격자 폭발 화살 발사 (발광 화살 발사 차단)";
         if (type == Material.SPECTRAL_ARROW) return "발광 화살(유도/폭발) 피해·범위 강화";
         if (isFurnaceType(type)) return "10★+ 상시 무한 화염저항·성급속도";
@@ -1480,7 +1495,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         if (name.endsWith("_HELMET")) return "항시 야간투시 · 수중호흡 · 포화 · 디버프 해제";
         if (name.endsWith("_CHESTPLATE")) return "최대 체력 100(하트 50개) + 자동 회복";
         if (name.endsWith("_LEGGINGS")) return "공중 도약 강화 · 방어/넉백 추가 상승";
-        if (name.endsWith("_BOOTS")) return "초월 질주 · 광역 번개 충격파 강화";
+        if (name.endsWith("_BOOTS")) return "초월 질주 · 전진 연타 수평 순간이동 · 광역 번개 충격파 강화";
         return "초월 각성 효과 적용";
     }
 
@@ -3034,6 +3049,148 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }, 1L, 1L);
     }
 
+    private void triggerSpearLanceCharge(Player player, boolean transcended) {
+        UUID playerId = player.getUniqueId();
+        World world = player.getWorld();
+        Location start = player.getLocation().clone();
+        Vector dir = player.getLocation().getDirection().setY(0);
+        if (dir.lengthSquared() < 1e-4) dir = new Vector(0, 0, 1);
+        dir.normalize();
+
+        double range = transcended ? SPEAR_LANCE_RANGE + 3.0 : SPEAR_LANCE_RANGE;
+        double damage = transcended ? SPEAR_LANCE_DAMAGE * 1.3 : SPEAR_LANCE_DAMAGE;
+
+        axeWarpFallImmune.add(playerId);
+        world.playSound(start, Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1.25f, 0.85f);
+        world.playSound(start, Sound.ENTITY_WIND_CHARGE_WIND_BURST, 1.15f, 1.1f);
+
+        Set<UUID> hit = new HashSet<>();
+        Location lastSafe = start.clone();
+        int steps = (int) Math.ceil(range * 2);
+        for (int i = 1; i <= steps; i++) {
+            Location probe = start.clone().add(dir.clone().multiply(i * 0.5));
+            Block feet = probe.getBlock();
+            Block head = probe.clone().add(0, 1, 0).getBlock();
+            if (!feet.isPassable() || !head.isPassable()) {
+                break;
+            }
+            lastSafe = probe;
+            Location particleLoc = probe.clone().add(0, 1.0, 0);
+            world.spawnParticle(Particle.SWEEP_ATTACK, particleLoc, 1, 0.1, 0.1, 0.1, 0);
+            world.spawnParticle(Particle.ELECTRIC_SPARK, particleLoc, 3, 0.25, 0.25, 0.25, 0.04);
+            if (transcended) {
+                world.spawnParticle(Particle.SOUL_FIRE_FLAME, particleLoc, 2, 0.15, 0.15, 0.15, 0.02);
+            }
+
+            for (Entity e : world.getNearbyEntities(particleLoc, 1.9, 1.8, 1.9)) {
+                if (!(e instanceof LivingEntity target) || target.getUniqueId().equals(playerId)) continue;
+                if (!hit.add(target.getUniqueId())) continue;
+                target.damage(damage, player);
+                Vector push = dir.clone().multiply(1.35).setY(0.35);
+                target.setVelocity(push);
+                world.spawnParticle(Particle.CRIT, target.getLocation().add(0, 1.0, 0), 8, 0.3, 0.3, 0.3, 0.1);
+            }
+        }
+
+        lastSafe.setYaw(player.getLocation().getYaw());
+        lastSafe.setPitch(player.getLocation().getPitch());
+        player.teleport(lastSafe);
+        player.setVelocity(dir.clone().multiply(0.45));
+        player.setFallDistance(0f);
+    }
+
+    private void triggerSpearGroundSlam(Player player, boolean transcended) {
+        UUID playerId = player.getUniqueId();
+        World world = player.getWorld();
+        axeWarpFallImmune.add(playerId);
+
+        Location center = player.getLocation().clone();
+        while (center.getY() > world.getMinHeight() + 1 && center.clone().subtract(0, 0.5, 0).getBlock().isPassable()) {
+            center.subtract(0, 0.5, 0);
+        }
+        center.setYaw(player.getLocation().getYaw());
+        center.setPitch(player.getLocation().getPitch());
+        player.teleport(center);
+        player.setFallDistance(0f);
+
+        double radius = transcended ? SPEAR_GROUND_SLAM_RADIUS + 2.0 : SPEAR_GROUND_SLAM_RADIUS;
+        double damage = transcended ? SPEAR_GROUND_SLAM_DAMAGE * 1.3 : SPEAR_GROUND_SLAM_DAMAGE;
+
+        world.playSound(center, Sound.ENTITY_WARDEN_SONIC_BOOM, 1.15f, 1.15f);
+        world.playSound(center, Sound.BLOCK_ANVIL_LAND, 0.85f, 0.9f);
+
+        int points = 28;
+        for (int i = 0; i < points; i++) {
+            double ang = (2.0 * Math.PI * i) / points;
+            for (double r : new double[]{radius * 0.45, radius * 0.8, radius}) {
+                Location ring = center.clone().add(Math.cos(ang) * r, 0.25, Math.sin(ang) * r);
+                world.spawnParticle(Particle.SONIC_BOOM, ring, 1, 0, 0, 0, 0);
+                world.spawnParticle(Particle.SOUL_FIRE_FLAME, ring, 2, 0.08, 0.12, 0.08, 0.02);
+            }
+        }
+
+        double rSq = radius * radius;
+        for (Entity e : world.getNearbyEntities(center, radius, 4.0, radius)) {
+            if (!(e instanceof LivingEntity target) || target.getUniqueId().equals(playerId)) continue;
+            if (target.getLocation().distanceSquared(center) > rSq) continue;
+            target.damage(damage, player);
+            target.setVelocity(target.getVelocity().setY(transcended ? 1.05 : 0.85));
+            world.spawnParticle(Particle.ELECTRIC_SPARK, target.getLocation().add(0, 1.0, 0), 8, 0.3, 0.3, 0.3, 0.05);
+        }
+    }
+
+    @EventHandler
+    public void onBootsTripleForwardBlink(PlayerToggleSprintEvent event) {
+        if (!event.isSprinting()) return;
+        Player player = event.getPlayer();
+        ItemStack boots = player.getInventory().getBoots();
+        if (boots == null || !boots.getType().name().endsWith("_BOOTS") || !isTranscended(boots)) return;
+
+        UUID id = player.getUniqueId();
+        long now = System.currentTimeMillis();
+        long lastTap = lastSprintStartMs.getOrDefault(id, 0L);
+        int taps = (now - lastTap <= BOOTS_SPRINT_TAP_WINDOW_MS)
+                ? sprintTapCount.getOrDefault(id, 0) + 1
+                : 1;
+        lastSprintStartMs.put(id, now);
+        sprintTapCount.put(id, taps);
+
+        if (taps < 2) return;
+        long lastBlink = lastBootsBlinkMs.getOrDefault(id, 0L);
+        if (now - lastBlink < BOOTS_BLINK_COOLDOWN_MS) return;
+
+        lastBootsBlinkMs.put(id, now);
+        sprintTapCount.put(id, 0);
+
+        Vector forward = player.getLocation().getDirection().setY(0);
+        if (forward.lengthSquared() < 1e-4) forward = new Vector(0, 0, 1);
+        forward.normalize();
+
+        Location start = player.getLocation().clone();
+        Location dest = start.clone();
+        World world = player.getWorld();
+        int steps = (int) Math.ceil(BOOTS_BLINK_DISTANCE * 2);
+        for (int i = 1; i <= steps; i++) {
+            Location probe = start.clone().add(forward.clone().multiply(i * 0.5));
+            if (!probe.getBlock().isPassable() || !probe.clone().add(0, 1, 0).getBlock().isPassable()) {
+                break;
+            }
+            dest = probe;
+        }
+
+        if (dest.distanceSquared(start) < 0.25) return;
+        dest.setYaw(start.getYaw());
+        dest.setPitch(start.getPitch());
+
+        world.spawnParticle(Particle.CLOUD, start.clone().add(0, 0.8, 0), 10, 0.25, 0.35, 0.25, 0.04);
+        world.spawnParticle(Particle.ELECTRIC_SPARK, start.clone().add(0, 0.8, 0), 8, 0.25, 0.3, 0.25, 0.05);
+        player.teleport(dest);
+        player.setVelocity(forward.clone().multiply(0.35).setY(0.0));
+        player.setFallDistance(0f);
+        world.spawnParticle(Particle.CLOUD, dest.clone().add(0, 0.8, 0), 12, 0.25, 0.35, 0.25, 0.04);
+        world.playSound(dest, Sound.ENTITY_ENDERMAN_TELEPORT, 0.8f, 1.45f);
+    }
+
     private void triggerBootsSlam(Player player, Location center) {
         long now = System.currentTimeMillis();
         long last = lastBootsSlamTimeMs.getOrDefault(player.getUniqueId(), 0L);
@@ -3320,6 +3477,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         lastAxeSneakTimeMs.remove(id);
         lastAxeMegaJumpTimeMs.remove(id);
         lastBootsSlamTimeMs.remove(id);
+        lastSpearLanceMs.remove(id);
+        lastSpearGroundSlamMs.remove(id);
+        lastBootsBlinkMs.remove(id);
+        lastSprintStartMs.remove(id);
+        sprintTapCount.remove(id);
         lastFallDistance.remove(id);
         spearEffectGuard.remove(id);
         lifestealGuard.remove(id);
@@ -3610,6 +3772,23 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
         if (isPlainSpear(handItem.getType()) && getStars(handItem) >= MAX_STARSSS) {
             long now = System.currentTimeMillis();
+            if (!player.isOnGround() && player.getLocation().getPitch() >= 45.0f) {
+                long lastSlam = lastSpearGroundSlamMs.getOrDefault(playerId, 0L);
+                if (now - lastSlam < SPEAR_GROUND_SLAM_COOLDOWN_MS) return;
+                lastSpearGroundSlamMs.put(playerId, now);
+                event.setCancelled(true);
+                triggerSpearGroundSlam(player, isTranscended(handItem));
+                return;
+            }
+            if (player.isSneaking() || player.isSprinting()) {
+                long lastLance = lastSpearLanceMs.getOrDefault(playerId, 0L);
+                if (now - lastLance < SPEAR_LANCE_COOLDOWN_MS) return;
+                lastSpearLanceMs.put(playerId, now);
+                event.setCancelled(true);
+                triggerSpearLanceCharge(player, isTranscended(handItem));
+                return;
+            }
+
             long last = lastSpearSonicTimeMs.getOrDefault(playerId, 0L);
             if (now - last < SPEAR_RIGHT_CLICK_COOLDOWN_MS) return;
             lastSpearSonicTimeMs.put(playerId, now);
