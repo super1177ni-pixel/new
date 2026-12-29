@@ -3718,10 +3718,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 triggerSpearGroundSlam(player, isTranscended(handItem));
                 return;
             }
-            if (player.isSneaking() || player.isSprinting()) {
-                long lastLance = lastSpearLanceMs.getOrDefault(playerId, 0L);
-                if (now - lastLance < SPEAR_LANCE_COOLDOWN_MS) return;
-                lastSpearLanceMs.put(playerId, now);
+            if (player.isSprinting() || player.isSneaking()) {
                 event.setCancelled(true);
                 triggerSpearLanceCharge(player, isTranscended(handItem));
                 return;
