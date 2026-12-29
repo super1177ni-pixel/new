@@ -59,7 +59,6 @@ import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRiptideEvent;
 import org.bukkit.event.player.PlayerToggleFlightEvent;
 import org.bukkit.event.player.PlayerToggleSneakEvent;
-import org.bukkit.event.player.PlayerToggleSprintEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.EquipmentSlotGroup;
 import org.bukkit.inventory.Inventory;
@@ -104,14 +103,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final double SPEAR_SUCCESS_MULTIPLIER = 0.65;
     private static final long SPEAR_RIGHT_CLICK_COOLDOWN_MS = 750L;
     private static final long SPEAR_LANCE_COOLDOWN_MS = 1800L;
-    private static final double SPEAR_LANCE_RANGE = 13.0;
+    private static final double SPEAR_LANCE_RANGE = 26.0;
     private static final double SPEAR_LANCE_DAMAGE = 34.0;
     private static final long SPEAR_GROUND_SLAM_COOLDOWN_MS = 2200L;
     private static final double SPEAR_GROUND_SLAM_RADIUS = 8.0;
     private static final double SPEAR_GROUND_SLAM_DAMAGE = 32.0;
-    private static final double BOOTS_BLINK_DISTANCE = 6.5;
-    private static final long BOOTS_BLINK_COOLDOWN_MS = 1200L;
-    private static final long BOOTS_SPRINT_TAP_WINDOW_MS = 600L;
     private static final long TRIDENT_RIGHT_CLICK_COOLDOWN_MS = 750L;
     private static final long TRIDENT_RIPTIDE_DASH_COOLDOWN_MS = 900L;
     private static final long AXE_BOOMERANG_COOLDOWN_MS = 1300L;
@@ -223,9 +219,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private final Map<UUID, Long> lastBootsSlamTimeMs = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastSpearLanceMs = new ConcurrentHashMap<>();
     private final Map<UUID, Long> lastSpearGroundSlamMs = new ConcurrentHashMap<>();
-    private final Map<UUID, Long> lastBootsBlinkMs = new ConcurrentHashMap<>();
-    private final Map<UUID, Long> lastSprintStartMs = new ConcurrentHashMap<>();
-    private final Map<UUID, Integer> sprintTapCount = new ConcurrentHashMap<>();
     private final Map<UUID, Double> lastFallDistance = new ConcurrentHashMap<>();
     private final Set<UUID> spearEffectGuard = ConcurrentHashMap.newKeySet();
     private final Set<UUID> lifestealGuard = ConcurrentHashMap.newKeySet();
@@ -1495,7 +1488,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         if (name.endsWith("_HELMET")) return "항시 야간투시 · 수중호흡 · 포화 · 디버프 해제";
         if (name.endsWith("_CHESTPLATE")) return "최대 체력 100(하트 50개) + 자동 회복";
         if (name.endsWith("_LEGGINGS")) return "공중 도약 강화 · 방어/넉백 추가 상승";
-        if (name.endsWith("_BOOTS")) return "초월 질주 · 전진 연타 수평 순간이동 · 광역 번개 충격파 강화";
+        if (name.endsWith("_BOOTS")) return "초월 질주 · 광역 번개 충격파 강화";
         return "초월 각성 효과 적용";
     }
 
@@ -3057,7 +3050,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         if (dir.lengthSquared() < 1e-4) dir = new Vector(0, 0, 1);
         dir.normalize();
 
-        double range = transcended ? SPEAR_LANCE_RANGE + 3.0 : SPEAR_LANCE_RANGE;
+        double range = transcended ? SPEAR_LANCE_RANGE + 6.0 : SPEAR_LANCE_RANGE;
         double damage = transcended ? SPEAR_LANCE_DAMAGE * 1.3 : SPEAR_LANCE_DAMAGE;
 
         axeWarpFallImmune.add(playerId);
@@ -3137,58 +3130,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             target.setVelocity(target.getVelocity().setY(transcended ? 1.05 : 0.85));
             world.spawnParticle(Particle.ELECTRIC_SPARK, target.getLocation().add(0, 1.0, 0), 8, 0.3, 0.3, 0.3, 0.05);
         }
-    }
-
-    @EventHandler
-    public void onBootsTripleForwardBlink(PlayerToggleSprintEvent event) {
-        if (!event.isSprinting()) return;
-        Player player = event.getPlayer();
-        ItemStack boots = player.getInventory().getBoots();
-        if (boots == null || !boots.getType().name().endsWith("_BOOTS") || !isTranscended(boots)) return;
-
-        UUID id = player.getUniqueId();
-        long now = System.currentTimeMillis();
-        long lastTap = lastSprintStartMs.getOrDefault(id, 0L);
-        int taps = (now - lastTap <= BOOTS_SPRINT_TAP_WINDOW_MS)
-                ? sprintTapCount.getOrDefault(id, 0) + 1
-                : 1;
-        lastSprintStartMs.put(id, now);
-        sprintTapCount.put(id, taps);
-
-        if (taps < 2) return;
-        long lastBlink = lastBootsBlinkMs.getOrDefault(id, 0L);
-        if (now - lastBlink < BOOTS_BLINK_COOLDOWN_MS) return;
-
-        lastBootsBlinkMs.put(id, now);
-        sprintTapCount.put(id, 0);
-
-        Vector forward = player.getLocation().getDirection().setY(0);
-        if (forward.lengthSquared() < 1e-4) forward = new Vector(0, 0, 1);
-        forward.normalize();
-
-        Location start = player.getLocation().clone();
-        Location dest = start.clone();
-        World world = player.getWorld();
-        int steps = (int) Math.ceil(BOOTS_BLINK_DISTANCE * 2);
-        for (int i = 1; i <= steps; i++) {
-            Location probe = start.clone().add(forward.clone().multiply(i * 0.5));
-            if (!probe.getBlock().isPassable() || !probe.clone().add(0, 1, 0).getBlock().isPassable()) {
-                break;
-            }
-            dest = probe;
-        }
-
-        if (dest.distanceSquared(start) < 0.25) return;
-        dest.setYaw(start.getYaw());
-        dest.setPitch(start.getPitch());
-
-        world.spawnParticle(Particle.CLOUD, start.clone().add(0, 0.8, 0), 10, 0.25, 0.35, 0.25, 0.04);
-        world.spawnParticle(Particle.ELECTRIC_SPARK, start.clone().add(0, 0.8, 0), 8, 0.25, 0.3, 0.25, 0.05);
-        player.teleport(dest);
-        player.setVelocity(forward.clone().multiply(0.35).setY(0.0));
-        player.setFallDistance(0f);
-        world.spawnParticle(Particle.CLOUD, dest.clone().add(0, 0.8, 0), 12, 0.25, 0.35, 0.25, 0.04);
-        world.playSound(dest, Sound.ENTITY_ENDERMAN_TELEPORT, 0.8f, 1.45f);
     }
 
     private void triggerBootsSlam(Player player, Location center) {
@@ -3479,9 +3420,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         lastBootsSlamTimeMs.remove(id);
         lastSpearLanceMs.remove(id);
         lastSpearGroundSlamMs.remove(id);
-        lastBootsBlinkMs.remove(id);
-        lastSprintStartMs.remove(id);
-        sprintTapCount.remove(id);
         lastFallDistance.remove(id);
         spearEffectGuard.remove(id);
         lifestealGuard.remove(id);
