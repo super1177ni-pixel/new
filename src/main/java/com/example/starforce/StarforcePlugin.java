@@ -193,7 +193,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
     private static final List<String> GIVE_ITEMS = List.of(
             "enchant", "enhance", "echo", "book", "magicbook",
-            "spectral_arrow", "ender_pearl", "nether_star", "chorus", "nimbus", "webshooter"
+            "spectral_arrow", "ender_pearl", "nether_star", "chorus", "nimbus", "webshooter",
+            "timestop", "smoke", "grenade", "stardust", "safeguard", "ruined"
     );
     private static final String FURNACE_GUI_TITLE = ChatColor.DARK_RED + "용광로 - 분해 & 합치기";
     private static final String TRANSCEND_GUI_TITLE = ChatColor.DARK_AQUA + "대장장이 작업대 - 초월석 강화";
@@ -1469,6 +1470,12 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 case "chorus" -> createChorusFruitItem(amount);
                 case "nimbus" -> createNimbusCloudItem(amount);
                 case "webshooter" -> createWebShooterItem(amount);
+                case "timestop" -> createTimeStopItem(amount);
+                case "smoke" -> createThrowableItem("smoke", ChatColor.GRAY + "연막탄", "투척 시 주변에 짙은 연막과 실명 효과를 부여합니다.", amount);
+                case "grenade" -> createThrowableItem("grenade", ChatColor.RED + "수류탄", "투척 시 강한 폭발과 범위 피해를 입힙니다.", amount);
+                case "stardust" -> createStardust(amount);
+                case "safeguard" -> createSafeguard(amount);
+                case "ruined" -> createRuinedItem(amount);
                 default -> null;
             };
             if (item == null) {
@@ -1658,6 +1665,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         recipes.add(createRecipe(createScroll("enchant", ChatColor.LIGHT_PURPLE + "마법부여 주문서", "마법부여대를 우클릭해 옵션 재설정", 1), new ItemStack(Material.IRON_INGOT, 16)));
         recipes.add(createRecipe(createScroll("enhance", ChatColor.GOLD + "강화 주문서", "인챈트된 장비로 모루를 우클릭해 스타포스 강화", 1), new ItemStack(Material.DIAMOND, 5)));
         recipes.add(createRecipe(createScroll("enhance", ChatColor.GOLD + "강화 주문서", "인챈트된 장비로 모루를 우클릭해 스타포스 강화", 1), new ItemStack(Material.EMERALD, 16)));
+        recipes.add(createRecipe(createTimeStopItem(1), new ItemStack(Material.DIAMOND, 32)));
+        recipes.add(createRecipe(createThrowableItem("smoke", ChatColor.GRAY + "연막탄", "투척 시 주변에 짙은 연막과 실명 효과를 부여합니다.", 1), new ItemStack(Material.DIAMOND, 2)));
+        recipes.add(createRecipe(createThrowableItem("grenade", ChatColor.RED + "수류탄", "투척 시 강한 폭발과 범위 피해를 입힙니다.", 1), new ItemStack(Material.DIAMOND, 4)));
+        recipes.add(createRecipe(createSafeguard(1), new ItemStack(Material.DIAMOND, 10)));
+        recipes.add(createRecipe(createStardust(1), new ItemStack(Material.DIAMOND, 2)));
         recipes.add(createRecipe(createEchoShard(1), new ItemStack(Material.DIAMOND, 32)));
         recipes.add(createRecipe(createEchoShard(1), new ItemStack(Material.NETHERITE_INGOT, 8)));
         villager.setRecipes(recipes);
@@ -3649,6 +3661,29 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             return;
         }
 
+        if (isTimeStopItem(handItem)) {
+            event.setCancelled(true);
+            event.setUseInteractedBlock(org.bukkit.event.Event.Result.DENY);
+            event.setUseItemInHand(org.bukkit.event.Event.Result.DENY);
+            activateTimeStop(player, handItem);
+            return;
+        }
+
+        String throwType = getThrowableType(handItem);
+        if (throwType != null) {
+            event.setCancelled(true);
+            event.setUseInteractedBlock(org.bukkit.event.Event.Result.DENY);
+            event.setUseItemInHand(org.bukkit.event.Event.Result.DENY);
+            throwBomb(player, handItem, throwType);
+            return;
+        }
+
+        if (block != null && isFurnaceType(block.getType()) && !activeVerticalAxes.containsKey(playerId)) {
+            event.setCancelled(true);
+            openFurnaceRecycleGui(player);
+            return;
+        }
+
         if (block != null && isTargetEquipment(handItem.getType()) && !activeVerticalAxes.containsKey(playerId)) {
             Material blockType = block.getType();
             if (blockType == Material.ENCHANTING_TABLE) {
@@ -4008,6 +4043,52 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     @EventHandler
     public void onInventoryClick(InventoryClickEvent event) {
         String title = event.getView().getTitle();
+        if (title.equals(FURNACE_GUI_TITLE)) {
+            event.setCancelled(true);
+            if (!(event.getWhoClicked() instanceof Player player)) return;
+            int slot = event.getRawSlot();
+            if (slot == 11) {
+                ItemStack hand = player.getInventory().getItemInMainHand();
+                if (hand == null || hand.getType().isAir()) {
+                    player.sendMessage(ChatColor.RED + "[용광로] 손에 분해할 아이템을 들어주세요.");
+                    return;
+                }
+                int yield = getDecompositionStardustYield(hand);
+                if (yield < 0) {
+                    player.sendMessage(ChatColor.RED + "[용광로] 초월 장비는 분해할 수 없습니다.");
+                    return;
+                }
+                if (!isTargetEquipment(hand.getType()) && !(hand.hasItemMeta() && "ruined".equals(hand.getItemMeta().getPersistentDataContainer().get(scrollTypeKey, PersistentDataType.STRING)))) {
+                    player.sendMessage(ChatColor.RED + "[용광로] 장비 또는 파괴된 잔재만 분해할 수 있습니다.");
+                    return;
+                }
+                if (hand.getAmount() <= 1) {
+                    player.getInventory().setItemInMainHand(new ItemStack(Material.AIR));
+                } else {
+                    hand.setAmount(hand.getAmount() - 1);
+                }
+                HashMap<Integer, ItemStack> overflow = player.getInventory().addItem(createStardust(yield));
+                for (ItemStack drop : overflow.values()) {
+                    player.getWorld().dropItemNaturally(player.getLocation(), drop);
+                }
+                player.updateInventory();
+                player.playSound(player.getLocation(), Sound.BLOCK_FURNACE_FIRE_CRACKLE, 1.0f, 1.2f);
+                player.sendMessage(ChatColor.AQUA + "[용광로] 분해 완료! 별가루 " + yield + "개를 획득했습니다.");
+            } else if (slot == 15) {
+                if (consumeTaggedAmount(player, "stardust", 9) || consumeTaggedAmount(player, "ruined", 9)) {
+                    HashMap<Integer, ItemStack> overflow = player.getInventory().addItem(createSafeguard(1));
+                    for (ItemStack drop : overflow.values()) {
+                        player.getWorld().dropItemNaturally(player.getLocation(), drop);
+                    }
+                    player.updateInventory();
+                    player.playSound(player.getLocation(), Sound.BLOCK_ANVIL_USE, 1.0f, 1.3f);
+                    player.sendMessage(ChatColor.GOLD + "[용광로] 합치기 완료! 강화 안정제 1개를 획득했습니다.");
+                } else {
+                    player.sendMessage(ChatColor.RED + "[용광로] 별가루 9개 또는 파괴된 잔재 9개가 필요합니다.");
+                }
+            }
+            return;
+        }
         if (!title.equals(ENCHANT_GUI_TITLE) && !title.equals(ENHANCE_GUI_TITLE) && !title.equals(TRANSCEND_GUI_TITLE)) {
             if (event.getWhoClicked() instanceof Player player) {
                 ItemStack cursor = event.getCursor();
