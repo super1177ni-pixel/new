@@ -165,7 +165,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final double WEB_BASE_RANGE = 180.0;
     private static final long WEB_COOLDOWN_MS = 350L;
 
-    private static final List<String> GIVE_ITEMS = List.of(
             "enchant", "enhance", "echo", "book", "magicbook",
             "spectral_arrow", "ender_pearl", "nether_star", "chorus", "nimbus", "webshooter"
     );
@@ -5114,7 +5113,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             need -= take;
         }
         return true;
+    }
 
+    @EventHandler
     public void onPlayerDeath(PlayerDeathEvent event) {
         stopTimeStop(event.getEntity().getUniqueId(), false);
     }
