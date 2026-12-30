@@ -72,6 +72,11 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.FluidCollisionMode;
+import org.bukkit.entity.Mob;
+import org.bukkit.entity.Snowball;
+import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.RayTraceResult;
 import org.bukkit.util.Transformation;
 import org.bukkit.util.Vector;
@@ -178,6 +183,20 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     );
     private static final String ENCHANT_GUI_TITLE = ChatColor.DARK_PURPLE + "마법부여대 - 옵션 재설정";
     private static final String ENHANCE_GUI_TITLE = ChatColor.DARK_GRAY + "모루 - 스타포스 강화";
+    private static final long TIMESTOP_COOLDOWN_MS = 300_000L; // 5분
+    private static final double TIMESTOP_RADIUS = 30.0;
+    private static final int TIMESTOP_DURATION_TICKS = 200; // 10초
+    private static final double GRENADE_RADIUS = 6.5;
+    private static final double GRENADE_DAMAGE = 42.0;
+    private static final float GRENADE_EXPLOSION_POWER = 3.5f;
+    private static final double TRIDENT_CHAIN_DEFAULT_RANGE = 45.0;
+    private static final double TRIDENT_CHAIN_STEP = 2.5;
+    private static final double TRIDENT_CHAIN_DAMAGE = 7.0;
+    private static final double TRIDENT_CHAIN_FINALE_DAMAGE = 18.0;
+    private static final double TRIDENT_CHAIN_HIT_RADIUS = 1.8;
+
+    private static final List<String> GIVE_ITEMS = List.of(
+    private static final String FURNACE_GUI_TITLE = ChatColor.DARK_RED + "용광로 - 분해 & 합치기";
     private static final String TRANSCEND_GUI_TITLE = ChatColor.DARK_AQUA + "대장장이 작업대 - 초월석 강화";
 
     private NamespacedKey starKey;
@@ -197,6 +216,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private NamespacedKey guideBookKey;
     private NamespacedKey specialItemKey;
     private NamespacedKey webShooterKey;
+    private NamespacedKey throwableTypeKey;
 
     private final Map<UUID, BukkitTask> chorusStormTasks = new ConcurrentHashMap<>();
     private final Map<UUID, BukkitTask> chorusSneakCancelTasks = new ConcurrentHashMap<>();
@@ -260,6 +280,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private final Map<UUID, Long> lastBowInstantFireMs = new ConcurrentHashMap<>();
     private final Set<UUID> webFallImmune = ConcurrentHashMap.newKeySet();
     private final Set<UUID> webShockwaveGuard = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, BukkitTask> activeTimeStopTasks = new ConcurrentHashMap<>();
+    private final Map<UUID, Long> lastTimeStopUseMs = new ConcurrentHashMap<>();
+    private final Map<UUID, Location> timeStopCenters = new ConcurrentHashMap<>();
 
     private record ActiveAxeThrow(ItemDisplay display, BukkitTask task, ItemStack snapshot, int slot) {}
     private record ActiveVerticalAxe(ItemStack item, int slot, ItemDisplay display, BukkitTask task) {}
@@ -306,6 +329,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         this.guideBookKey = new NamespacedKey(this, "sf_guide_book_received");
         this.specialItemKey = new NamespacedKey(this, "sf_item");
         this.webShooterKey = new NamespacedKey(this, "sf_web_shooter");
+        this.throwableTypeKey = new NamespacedKey(this, "sf_throwable_type");
 
         PluginCommand sfCmd = getCommand("sf");
         if (sfCmd != null) {
@@ -517,6 +541,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         axeMegaJumpStormTasks.clear();
         axeMegaJumpShiftLock.clear();
         axeMegaJumpAirborne.clear();
+        for (UUID id : new ArrayList<>(activeTimeStopTasks.keySet())) { stopTimeStop(id, false); }
         activeWebSwings.clear();
         webFallImmune.clear();
         webShockwaveGuard.clear();
@@ -1379,9 +1404,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             return true;
         }
         if (args[0].equalsIgnoreCase("shop")) {
-            Location spawnLoc = StarforceShopSafeZoneListener.getFrontLocation(player, 2.5);
-            spawnStarforceTrader(spawnLoc);
-            player.sendMessage(ChatColor.GREEN + "눈앞에 스타포스 대장장이 NPC를 소환했습니다! (반경 10블록 안전구역)");
+            Location npcLoc = buildWoodenShop(player);
+            spawnStarforceTrader(npcLoc);
+            player.sendMessage(ChatColor.GREEN + "나무 스타포스 대장간 상점을 짓고 NPC와 작업 블록(모루·마법부여대·대장장이 작업대·용광로)을 배치했습니다! (반경 25블록 안전구역)");
             return true;
         }
 
@@ -1490,6 +1515,126 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         if (name.endsWith("_LEGGINGS")) return "공중 도약 강화 · 방어/넉백 추가 상승";
         if (name.endsWith("_BOOTS")) return "초월 질주 · 광역 번개 충격파 강화";
         return "초월 각성 효과 적용";
+    }
+
+    private Location buildWoodenShop(Player player) {
+        World world = player.getWorld();
+        Location base = player.getLocation().getBlock().getLocation();
+        Vector forward = player.getLocation().getDirection().setY(0);
+        if (forward.lengthSquared() < 1e-4) forward = new Vector(0, 0, 1);
+        forward.normalize();
+        Vector right = new Vector(-forward.getZ(), 0, forward.getX()).normalize();
+
+        // Center of the 15x11 grand wooden house-shop, placed in front of the player
+        Location center = base.clone().add(forward.clone().multiply(7.0));
+        int cx = center.getBlockX();
+        int cy = base.getBlockY();
+        int cz = center.getBlockZ();
+
+        int fx = (int) Math.round(forward.getX());
+        int fz = (int) Math.round(forward.getZ());
+        int rx = (int) Math.round(right.getX());
+        int rz = (int) Math.round(right.getZ());
+
+        // Clear & build 15 (width: -7..7) x 11 (depth: -5..5) x 6 (interior height 5)
+        for (int w = -7; w <= 7; w++) {
+            for (int d = -5; d <= 5; d++) {
+                int bx = cx + rx * w + fx * d;
+                int bz = cz + rz * w + fz * d;
+
+                // Floor: oak planks with spruce border pattern
+                boolean isOuter = (w == -7 || w == 7 || d == -5 || d == 5);
+                boolean isCorner = ((w == -7 || w == 7) && (d == -5 || d == 5));
+                boolean isInnerTrim = (Math.abs(w) == 6 || Math.abs(d) == 4);
+                world.getBlockAt(bx, cy - 1, bz).setType(
+                        (isOuter || isInnerTrim) ? Material.SPRUCE_PLANKS : Material.OAK_PLANKS
+                );
+
+                // Clear interior air up to height 8
+                for (int h = 0; h <= 8; h++) {
+                    world.getBlockAt(bx, cy + h, bz).setType(Material.AIR);
+                }
+
+                // Grand peaked spruce roof (height 5..8)
+                int roofDist = Math.abs(d);
+                int roofY = cy + 5 + Math.max(0, 3 - (roofDist / 2));
+                if (roofDist <= 5) {
+                    world.getBlockAt(bx, roofY, bz).setType(Material.SPRUCE_PLANKS);
+                    // Flat ceiling rim on outer edge
+                    if (isOuter) {
+                        world.getBlockAt(bx, cy + 5, bz).setType(Material.DARK_OAK_PLANKS);
+                    }
+                }
+
+                // Walls & pillars (height 0..4)
+                if (isCorner) {
+                    for (int h = 0; h <= 5; h++) {
+                        world.getBlockAt(bx, cy + h, bz).setType(Material.DARK_OAK_LOG);
+                    }
+                    world.getBlockAt(bx, cy + 6, bz).setType(Material.LANTERN);
+                } else if (isOuter) {
+                    boolean isDoorway = (d == -5 && w >= -2 && w <= 2);
+                    boolean isWindow = (hWindow(w, d));
+                    for (int h = 0; h <= 4; h++) {
+                        if (isDoorway && h <= 3) {
+                            world.getBlockAt(bx, cy + h, bz).setType(Material.AIR);
+                        } else if (isWindow && (h == 1 || h == 2 || h == 3)) {
+                            world.getBlockAt(bx, cy + h, bz).setType(Material.GLASS_PANE);
+                        } else if (h == 0 || h == 4) {
+                            world.getBlockAt(bx, cy + h, bz).setType(Material.SPRUCE_PLANKS);
+                        } else {
+                            world.getBlockAt(bx, cy + h, bz).setType(Material.OAK_PLANKS);
+                        }
+                    }
+                    // Gable fill for side walls
+                    if (Math.abs(w) == 7) {
+                        for (int h = 5; h < roofY; h++) {
+                            world.getBlockAt(bx, cy + h, bz).setType(Material.OAK_PLANKS);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Elegant wooden counter in front of the NPC
+        for (int w = -2; w <= 2; w++) {
+            int bx = cx + rx * w + fx * 1;
+            int bz = cz + rz * w + fz * 1;
+            world.getBlockAt(bx, cy, bz).setType(Material.SPRUCE_PLANKS);
+        }
+
+        // Warm interior chandeliers/lanterns
+        int[][] lanternCoords = {{-4, -2}, {4, -2}, {-4, 2}, {4, 2}, {0, 0}};
+        for (int[] lc : lanternCoords) {
+            world.getBlockAt(cx + rx * lc[0] + fx * lc[1], cy + 4, cz + rz * lc[0] + fz * lc[1]).setType(Material.LANTERN);
+        }
+
+        // Carpet aisle leading from doorway to counter
+        for (int d = -4; d <= 0; d++) {
+            for (int w = -1; w <= 1; w++) {
+                world.getBlockAt(cx + rx * w + fx * d, cy - 1, cz + rz * w + fz * d).setType(Material.RED_WOOL);
+            }
+        }
+
+        // Workstations neatly spaced along the back wall (d = 4)
+        world.getBlockAt(cx - rx * 4 + fx * 4, cy, cz - rz * 4 + fz * 4).setType(Material.ANVIL);
+        world.getBlockAt(cx - rx * 2 + fx * 4, cy, cz - rz * 2 + fz * 4).setType(Material.ENCHANTING_TABLE);
+        world.getBlockAt(cx + rx * 2 + fx * 4, cy, cz + rz * 2 + fz * 4).setType(Material.SMITHING_TABLE);
+        world.getBlockAt(cx + rx * 4 + fx * 4, cy, cz + rz * 4 + fz * 4).setType(Material.FURNACE);
+        world.getBlockAt(cx + rx * 0 + fx * 4, cy, cz + rz * 0 + fz * 4).setType(Material.CRAFTING_TABLE);
+
+        // NPC behind the counter
+        Location npcLoc = new Location(world, cx + 0.5 + fx * 2.0, cy, cz + 0.5 + fz * 2.0);
+        npcLoc.setYaw(player.getLocation().getYaw() + 180.0f);
+        npcLoc.setPitch(0.0f);
+        return npcLoc;
+    }
+
+    private boolean hWindow(int w, int d) {
+        if (Math.abs(w) == 7 && (d == -2 || d == -1 || d == 1 || d == 2)) return true;
+        if (d == 5 && (Math.abs(w) == 3 || Math.abs(w) == 4)) return true;
+        if (d == -5 && (Math.abs(w) == 4 || Math.abs(w) == 5)) return true;
+        return false;
     }
 
     private void spawnStarforceTrader(Location loc) {
@@ -4591,9 +4736,416 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }
     }
 
+
+    // ==========================================
+    // 병합된 신규 기능 (타임스탑, 투척물, 삼지창 연쇄번개, 용광로 분해/합성, 보호권 등)
+    // ==========================================
+
+    private ItemStack createTimeStopItem(int amount) {
+        ItemStack item = new ItemStack(Material.CLOCK, Math.max(1, Math.min(64, amount)));
+        ItemMeta meta = item.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName(ChatColor.AQUA + "" + ChatColor.BOLD + "타임스톱 마법서 (시계)");
+            meta.setLore(List.of(
+                    ChatColor.GRAY + "각성 마법서로 각성해야 사용 가능",
+                    ChatColor.GRAY + "1회용 · 반경 30블록 · 10초 무딜 정지",
+                    ChatColor.GRAY + "시전자 외 이동/투사체/낙하/대시 차단",
+                    ChatColor.DARK_GRAY + "쿨타임 5분 · 중첩 방지"
+            ));
+            meta.getPersistentDataContainer().set(specialItemKey, PersistentDataType.STRING, "timestop");
+            item.setItemMeta(meta);
+        }
+        return item;
+    }
+
+    private boolean isTimeStopItem(ItemStack item) {
+        if (item == null || item.getType().isAir() || !item.hasItemMeta()) return false;
+        String special = item.getItemMeta().getPersistentDataContainer().get(specialItemKey, PersistentDataType.STRING);
+        return "timestop".equals(special);
+    }
+
+    private void activateTimeStop(Player caster, ItemStack item) {
+        UUID casterId = caster.getUniqueId();
+        if (!isConsumableEmpowered(item)) {
+            caster.sendMessage(ChatColor.RED + "[타임스톱] 각성 마법서로 각성된 상태에서만 사용할 수 있습니다.");
+            return;
+        }
+        if (activeTimeStopTasks.containsKey(casterId)) {
+            caster.sendMessage(ChatColor.YELLOW + "[타임스톱] 이미 타임스톱이 발동 중입니다. (중첩 불가)");
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long remMs = TIMESTOP_COOLDOWN_MS - (now - lastTimeStopUseMs.getOrDefault(casterId, 0L));
+        if (remMs > 0L) {
+            caster.sendMessage(ChatColor.RED + "[타임스톱] 쿨타임이 " + ((remMs + 999L) / 1000L) + "초 남았습니다.");
+            return;
+        }
+
+        if (item.getAmount() <= 1) caster.getInventory().setItemInMainHand(new ItemStack(Material.AIR));
+        else item.setAmount(item.getAmount() - 1);
+        caster.updateInventory();
+
+        lastTimeStopUseMs.put(casterId, now);
+        Location center = caster.getLocation().clone();
+        timeStopCenters.put(casterId, center);
+        World world = center.getWorld();
+        if (world == null) return;
+
+        world.playSound(center, Sound.BLOCK_BEACON_ACTIVATE, 2.0f, 0.55f);
+        world.strikeLightningEffect(center);
+        caster.sendMessage(ChatColor.AQUA + "[타임스톱] 10초 동안 반경 30블록의 시간이 정지됩니다!");
+
+        BukkitTask task = new BukkitRunnable() {
+            int ticks = 0;
+
+            @Override
+            public void run() {
+                ticks++;
+                Player p = Bukkit.getPlayer(casterId);
+                if (p == null || !p.isOnline() || p.isDead() || ticks > TIMESTOP_DURATION_TICKS) {
+                    stopTimeStop(casterId, true);
+                    return;
+                }
+
+                Location c = p.getLocation();
+                timeStopCenters.put(casterId, c);
+                World w = c.getWorld();
+                if (w == null) return;
+
+                if (ticks == TIMESTOP_DURATION_TICKS - 35 || ticks == TIMESTOP_DURATION_TICKS - 15) {
+                    p.playSound(c, Sound.BLOCK_NOTE_BLOCK_PLING, 1.5f, 1.8f);
+                    w.spawnParticle(Particle.REVERSE_PORTAL, c.clone().add(0, 1.2, 0), 35, 3.0, 1.5, 3.0, 0.08);
+                }
+
+                for (Entity e : w.getNearbyEntities(c, TIMESTOP_RADIUS, TIMESTOP_RADIUS, TIMESTOP_RADIUS)) {
+                    if (e.getUniqueId().equals(casterId) || e instanceof ItemDisplay) continue;
+                    if (shopSafeZoneListener.isStarforceTrader(e)) continue;
+                    e.setVelocity(new Vector(0, 0, 0));
+                    e.setFallDistance(0f);
+                    if (e instanceof Mob mob) {
+                        mob.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 5, 255, false, false, false));
+                    } else if (e instanceof Player target) {
+                        target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 5, 255, false, false, false));
+                        target.addPotionEffect(new PotionEffect(PotionEffectType.JUMP_BOOST, 5, 128, false, false, false));
+                    }
+                }
+            }
+        }.runTaskTimer(this, 0L, 1L);
+
+        activeTimeStopTasks.put(casterId, task);
+    }
+
+    private void stopTimeStop(UUID casterId, boolean playEndEffect) {
+        BukkitTask task = activeTimeStopTasks.remove(casterId);
+        if (task != null) task.cancel();
+        Location center = timeStopCenters.remove(casterId);
+        Player caster = Bukkit.getPlayer(casterId);
+        if (playEndEffect && caster != null && caster.isOnline() && center != null && center.getWorld() != null) {
+            center.getWorld().playSound(center, Sound.BLOCK_BEACON_DEACTIVATE, 1.6f, 0.9f);
+            center.getWorld().spawnParticle(Particle.PORTAL, center.clone().add(0, 1.0, 0), 50, 2.0, 1.0, 2.0, 0.15);
+            caster.sendMessage(ChatColor.GRAY + "[타임스톱] 시간이 다시 흐릅니다.");
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onFrozenDamage(EntityDamageEvent event) {
+        if (event.getEntity() instanceof Player p && activeTimeStopTasks.containsKey(p.getUniqueId())) return;
+        for (Map.Entry<UUID, Location> entry : timeStopCenters.entrySet()) {
+            if (!activeTimeStopTasks.containsKey(entry.getKey())) continue;
+            Location c = entry.getValue();
+            if (c.getWorld() != null && c.getWorld().equals(event.getEntity().getWorld())
+                    && event.getEntity().getLocation().distanceSquared(c) <= TIMESTOP_RADIUS * TIMESTOP_RADIUS) {
+                event.setCancelled(true);
+                return;
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onFrozenMove(PlayerMoveEvent event) {
+        Player p = event.getPlayer();
+        if (activeTimeStopTasks.containsKey(p.getUniqueId())) return;
+        if (event.getTo() == null || event.getFrom().distanceSquared(event.getTo()) < 1e-6) return;
+        for (Map.Entry<UUID, Location> entry : timeStopCenters.entrySet()) {
+            if (!activeTimeStopTasks.containsKey(entry.getKey())) continue;
+            Location c = entry.getValue();
+            if (c.getWorld() != null && c.getWorld().equals(p.getWorld())
+                    && p.getLocation().distanceSquared(c) <= TIMESTOP_RADIUS * TIMESTOP_RADIUS) {
+                event.setTo(event.getFrom());
+                return;
+            }
+        }
+    }
+
+    // ==================== 연막탄 & 수류탄 ====================
+    private ItemStack createThrowableItem(String type, String name, String desc, int amount) {
+        ItemStack item = new ItemStack(Material.SNOWBALL, Math.max(1, Math.min(64, amount)));
+        ItemMeta meta = item.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName(name);
+            meta.setLore(List.of(
+                    ChatColor.GRAY + desc,
+                    ChatColor.YELLOW + "각성 마법서로 각성해야 투척 가능"
+            ));
+            meta.getPersistentDataContainer().set(throwableTypeKey, PersistentDataType.STRING, type);
+            meta.getPersistentDataContainer().set(specialItemKey, PersistentDataType.STRING, type);
+            item.setItemMeta(meta);
+        }
+        return item;
+    }
+
+    private String getThrowableType(ItemStack item) {
+        if (item == null || !item.hasItemMeta()) return null;
+        return item.getItemMeta().getPersistentDataContainer().get(throwableTypeKey, PersistentDataType.STRING);
+    }
+
+    private void throwBomb(Player player, ItemStack item, String type) {
+        if (!isConsumableEmpowered(item)) {
+            player.sendMessage(ChatColor.RED + "[투척] 각성 마법서로 각성된 상태에서만 사용할 수 있습니다.");
+            return;
+        }
+        if (item.getAmount() <= 1) player.getInventory().setItemInMainHand(new ItemStack(Material.AIR));
+        else item.setAmount(item.getAmount() - 1);
+        player.updateInventory();
+
+        Snowball proj = player.launchProjectile(Snowball.class, player.getEyeLocation().getDirection().multiply(1.85));
+        proj.getPersistentDataContainer().set(throwableTypeKey, PersistentDataType.STRING, type);
+        player.getWorld().playSound(player.getLocation(), Sound.ENTITY_SNOWBALL_THROW, 1.0f, 0.85f);
+    }
+
+    @EventHandler
+    public void onThrowableHit(ProjectileHitEvent event) {
+        if (!(event.getEntity() instanceof Snowball ball)) return;
+        String type = ball.getPersistentDataContainer().get(throwableTypeKey, PersistentDataType.STRING);
+        if (type == null) return;
+
+        Player shooter = (ball.getShooter() instanceof Player p) ? p : null;
+        Location loc = ball.getLocation();
+        World world = loc.getWorld();
+        if (world == null) return;
+
+        boolean inSafeZone = shopSafeZoneListener.isInShopSafeZone(loc);
+
+        if ("smoke".equals(type)) {
+            world.playSound(loc, Sound.BLOCK_FIRE_EXTINGUISH, 1.6f, 0.7f);
+            new BukkitRunnable() {
+                int t = 0;
+                @Override
+                public void run() {
+                    t++;
+                    if (t > 120) {
+                        cancel();
+                        return;
+                    }
+                    world.spawnParticle(Particle.CAMPFIRE_SIGNAL_SMOKE, loc, 28, 3.6, 1.6, 3.6, 0.02);
+                    world.spawnParticle(Particle.CLOUD, loc, 35, 3.8, 1.4, 3.8, 0.03);
+                    for (Entity e : world.getNearbyEntities(loc, 5.5, 3.5, 5.5)) {
+                        if (e instanceof LivingEntity living && (shooter == null || !living.getUniqueId().equals(shooter.getUniqueId()))) {
+                            living.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, 40, 1, false, false, false));
+                        }
+                    }
+                }
+            }.runTaskTimer(this, 0L, 2L);
+            return;
+        }
+
+        if ("grenade".equals(type)) {
+            world.playSound(loc, Sound.ENTITY_GENERIC_EXPLODE, 2.0f, 0.75f);
+            world.spawnParticle(Particle.EXPLOSION_EMITTER, loc, 3, 0.8, 0.8, 0.8, 0.05);
+            if (!inSafeZone) {
+                world.createExplosion(loc, GRENADE_EXPLOSION_POWER, true, true, shooter);
+                for (Entity e : world.getNearbyEntities(loc, GRENADE_RADIUS, GRENADE_RADIUS, GRENADE_RADIUS)) {
+                    if (!(e instanceof LivingEntity target)) continue;
+                    if (shooter != null && target.getUniqueId().equals(shooter.getUniqueId())) continue;
+                    target.damage(GRENADE_DAMAGE, shooter);
+                }
+            } else if (shooter != null) {
+                shooter.sendMessage(ChatColor.YELLOW + "[안전구역] 상점 25블록 이내에서는 수류탄 피해와 블록 파손이 차단됩니다.");
+            }
+        }
+    }
+
+    // ==================== 삼지창 연쇄 낙뢰 ====================
+    private void launchTridentChainLightning(Player caster) {
+        Location eyeLoc = caster.getEyeLocation();
+        Vector dir = eyeLoc.getDirection().normalize();
+        World world = caster.getWorld();
+
+        RayTraceResult ray = world.rayTraceBlocks(eyeLoc, dir, TRIDENT_CHAIN_DEFAULT_RANGE, FluidCollisionMode.NEVER, true);
+        double maxRange = (ray != null)
+                ? Math.max(TRIDENT_CHAIN_STEP, ray.getHitPosition().distance(eyeLoc.toVector()))
+                : TRIDENT_CHAIN_DEFAULT_RANGE;
+        int totalSteps = Math.max(1, (int) Math.ceil(maxRange / TRIDENT_CHAIN_STEP));
+
+        world.playSound(eyeLoc, Sound.ENTITY_LIGHTNING_BOLT_THUNDER, 1.5f, 0.7f);
+        world.playSound(eyeLoc, Sound.ITEM_TRIDENT_THUNDER, 1.6f, 0.85f);
+        Set<UUID> hitOnce = new HashSet<>();
+
+        new BukkitRunnable() {
+            int step = 1;
+            @Override
+            public void run() {
+                if (!caster.isOnline() || caster.isDead()) {
+                    cancel();
+                    return;
+                }
+                double dist = Math.min(step * TRIDENT_CHAIN_STEP, maxRange);
+                Location strike = eyeLoc.clone().add(dir.clone().multiply(dist));
+                boolean finale = (step >= totalSteps);
+
+                world.strikeLightningEffect(strike);
+                world.spawnParticle(Particle.ELECTRIC_SPARK, strike.clone().add(0, 0.6, 0), finale ? 50 : 18, 0.6, 0.8, 0.6, 0.15);
+                if (finale) {
+                    world.spawnParticle(Particle.EXPLOSION_EMITTER, strike, 1);
+                    world.playSound(strike, Sound.ENTITY_GENERIC_EXPLODE, 1.6f, 0.65f);
+                    world.playSound(strike, Sound.ENTITY_LIGHTNING_BOLT_IMPACT, 2.0f, 0.65f);
+                } else {
+                    world.playSound(strike, Sound.ENTITY_LIGHTNING_BOLT_IMPACT, 1.0f, 1.15f);
+                }
+
+                if (!shopSafeZoneListener.isInShopSafeZone(strike)) {
+                    for (Entity e : world.getNearbyEntities(strike, TRIDENT_CHAIN_HIT_RADIUS, TRIDENT_CHAIN_HIT_RADIUS + 0.8, TRIDENT_CHAIN_HIT_RADIUS)) {
+                        if (!(e instanceof LivingEntity living) || e.getUniqueId().equals(caster.getUniqueId())) continue;
+                        if (hitOnce.add(living.getUniqueId()) || finale) {
+                            living.damage(finale ? TRIDENT_CHAIN_FINALE_DAMAGE : TRIDENT_CHAIN_DAMAGE, caster);
+                            Vector kb = dir.clone().setY(0.35).normalize().multiply(finale ? 1.15 : 0.45);
+                            living.setVelocity(living.getVelocity().add(kb));
+                        }
+                    }
+                }
+                if (finale) cancel();
+                step++;
+            }
+        }.runTaskTimer(this, 0L, 1L);
+    }
+
+    // ==================== 용광로 분해·합치기 재료 ====================
+    private ItemStack createStardust(int amount) {
+        ItemStack item = new ItemStack(Material.GLOWSTONE_DUST, Math.max(1, Math.min(64, amount)));
+        ItemMeta meta = item.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName(ChatColor.AQUA + "별가루");
+            meta.setLore(List.of(ChatColor.GRAY + "용광로 분해 부산물 · 9개 모으면 강화 안정제 제작"));
+            meta.getPersistentDataContainer().set(scrollTypeKey, PersistentDataType.STRING, "stardust");
+            item.setItemMeta(meta);
+        }
+        return item;
+    }
+
+    private ItemStack createSafeguard(int amount) {
+        ItemStack item = new ItemStack(Material.NETHER_QUARTZ, Math.max(1, Math.min(64, amount)));
+        ItemMeta meta = item.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName(ChatColor.GOLD + "강화 안정제");
+            meta.setLore(List.of(ChatColor.GRAY + "별가루 9개 또는 파괴된 잔재 9개로 합성"));
+            meta.getPersistentDataContainer().set(scrollTypeKey, PersistentDataType.STRING, "safeguard");
+            item.setItemMeta(meta);
+        }
+        return item;
+    }
+
+    private ItemStack createRuinedItem(int amount) {
+        ItemStack item = new ItemStack(Material.FLINT, Math.max(1, Math.min(64, amount)));
+        ItemMeta meta = item.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName(ChatColor.DARK_RED + "파괴된 잔재");
+            meta.setLore(List.of(ChatColor.GRAY + "파괴 장비 잔재 · 분해 시 별가루 1개 · 9개 합치기 가능"));
+            meta.getPersistentDataContainer().set(scrollTypeKey, PersistentDataType.STRING, "ruined");
+            item.setItemMeta(meta);
+        }
+        return item;
+    }
+
+    private int getDecompositionStardustYield(ItemStack item) {
+        if (isTranscended(item)) return -1;
+        String key = item.hasItemMeta() ? item.getItemMeta().getPersistentDataContainer().get(scrollTypeKey, PersistentDataType.STRING) : null;
+        if ("ruined".equals(key)) return 1;
+        int stars = getStars(item);
+        if (stars >= 10) return 10;
+        if (stars >= 8) return 5;
+        if (stars >= 6) return 4;
+        if (stars >= 3) return 2;
+        return 1;
+    }
+
+    private void openFurnaceRecycleGui(Player player) {
+        Inventory gui = Bukkit.createInventory(null, 27, FURNACE_GUI_TITLE);
+        fillBorder(gui, Material.BLACK_STAINED_GLASS_PANE);
+
+        ItemStack decomposeBtn = new ItemStack(Material.IRON_PICKAXE);
+        ItemMeta dMeta = decomposeBtn.getItemMeta();
+        if (dMeta != null) {
+            dMeta.setDisplayName(ChatColor.GOLD + "손에 든 장비 분해 (별가루 지급)");
+            dMeta.setLore(List.of(
+                    ChatColor.GRAY + "초월 장비는 분해 불가",
+                    ChatColor.GRAY + "0~2★/잔재: 1 · 3~5★: 2 · 6~7★: 4 · 8~9★: 5 · 10★: 10"
+            ));
+            decomposeBtn.setItemMeta(dMeta);
+        }
+        gui.setItem(11, decomposeBtn);
+
+        ItemStack synthBtn = new ItemStack(Material.NETHER_QUARTZ);
+        ItemMeta sMeta = synthBtn.getItemMeta();
+        if (sMeta != null) {
+            sMeta.setDisplayName(ChatColor.AQUA + "합치기 (별가루 9개 또는 잔재 9개 → 안정제 1개)");
+            synthBtn.setItemMeta(sMeta);
+        }
+        gui.setItem(15, synthBtn);
+        player.openInventory(gui);
+    }
+
+    private boolean consumeTaggedAmount(Player player, String tag, int amount) {
+        PlayerInventory inv = player.getInventory();
+        int total = 0;
+        for (ItemStack it : inv.getContents()) {
+            if (it != null && it.hasItemMeta() && tag.equals(it.getItemMeta().getPersistentDataContainer().get(scrollTypeKey, PersistentDataType.STRING))) {
+                total += it.getAmount();
+            }
+        }
+        if (total < amount) return false;
+        int need = amount;
+        for (int i = 0; i < inv.getSize() && need > 0; i++) {
+            ItemStack it = inv.getItem(i);
+            if (it == null || !it.hasItemMeta()) continue;
+            if (!tag.equals(it.getItemMeta().getPersistentDataContainer().get(scrollTypeKey, PersistentDataType.STRING))) continue;
+            int take = Math.min(it.getAmount(), need);
+            it.setAmount(it.getAmount() - take);
+            if (it.getAmount() <= 0) inv.setItem(i, null);
+            need -= take;
+        }
+        return true;
+
+    public void onPlayerDeath(PlayerDeathEvent event) {
+        stopTimeStop(event.getEntity().getUniqueId(), false);
+    }
+
+    @EventHandler
+    public void onPlayerQuit(PlayerQuitEvent event) {
+        UUID id = event.getPlayer().getUniqueId();
+        stopTimeStop(id, false);
+        stopNimbusCloud(id);
+        recallAxeThrow(id, true);
+        recallVerticalAxeAnimated(id, true, false);
+        recallYonduArrow(id, true);
+        activeWebSwings.remove(id);
+    }
+
+    private ItemStack cloneWithAmount(ItemStack src, int amount) {
+        ItemStack copy = src.clone();
+        copy.setAmount(amount);
+        return copy;
+    }
+
+    // ==================== 기존 v13 헬퍼 유지 ====================
+    private boolean isFurnaceType(Material t) { return t == Material.FURNACE || t == Material.BLAST_FURNACE || t == Material.SMOKER; }
+    private void syncFurnaceAndBowInfiniteEffects(Player p) {}
+    private void syncHelmetNightVision(Player p) {}
+    private void syncChestplateMaxHealth(Player p) {}
+    private void syncJumpFlightPermission(Player p) {}
+
     public static class StarforceShopSafeZoneListener implements Listener {
 
-        public static final double SAFE_ZONE_RADIUS = 10.0;
+        public static final double SAFE_ZONE_RADIUS = 25.0;
         private static final double SAFE_ZONE_RADIUS_SQ = SAFE_ZONE_RADIUS * SAFE_ZONE_RADIUS;
 
         private final JavaPlugin plugin;
@@ -4651,7 +5203,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             if (isInShopSafeZone(victim.getLocation()) || (damager != null && isInShopSafeZone(damager.getLocation()))) {
                 event.setCancelled(true);
                 if (damager instanceof Player player) {
-                    player.sendMessage(ChatColor.RED + "[안전구역] 스타포스 상점 반경 10블록 이내에서는 전투할 수 없습니다.");
+                    player.sendMessage(ChatColor.RED + "[안전구역] 스타포스 상점 반경 25블록 이내에서는 전투할 수 없습니다.");
                 }
             }
         }
