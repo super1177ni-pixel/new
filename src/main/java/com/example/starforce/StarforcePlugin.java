@@ -165,9 +165,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final double WEB_BASE_RANGE = 180.0;
     private static final long WEB_COOLDOWN_MS = 350L;
 
-            "enchant", "enhance", "echo", "book", "magicbook",
-            "spectral_arrow", "ender_pearl", "nether_star", "chorus", "nimbus", "webshooter"
-    );
 
     private static final List<PotionEffectType> HELMET_BAD_EFFECTS = List.of(
             PotionEffectType.POISON,
@@ -195,6 +192,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final double TRIDENT_CHAIN_HIT_RADIUS = 1.8;
 
     private static final List<String> GIVE_ITEMS = List.of(
+            "enchant", "enhance", "echo", "book", "magicbook",
+            "spectral_arrow", "ender_pearl", "nether_star", "chorus", "nimbus", "webshooter"
+    );
     private static final String FURNACE_GUI_TITLE = ChatColor.DARK_RED + "용광로 - 분해 & 합치기";
     private static final String TRANSCEND_GUI_TITLE = ChatColor.DARK_AQUA + "대장장이 작업대 - 초월석 강화";
 
