@@ -3537,6 +3537,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
         UUID id = event.getPlayer().getUniqueId();
+        stopTimeStop(id, false);
         BukkitTask ct = chorusStormTasks.remove(id);
         if (ct != null) ct.cancel();
         BukkitTask cs = chorusSneakCancelTasks.remove(id);
@@ -5032,7 +5033,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     }
 
     private ItemStack createSafeguard(int amount) {
-        ItemStack item = new ItemStack(Material.NETHER_QUARTZ, Math.max(1, Math.min(64, amount)));
+        ItemStack item = new ItemStack(Material.QUARTZ, Math.max(1, Math.min(64, amount)));
         ItemMeta meta = item.getItemMeta();
         if (meta != null) {
             meta.setDisplayName(ChatColor.GOLD + "강화 안정제");
@@ -5083,7 +5084,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }
         gui.setItem(11, decomposeBtn);
 
-        ItemStack synthBtn = new ItemStack(Material.NETHER_QUARTZ);
+        ItemStack synthBtn = new ItemStack(Material.QUARTZ);
         ItemMeta sMeta = synthBtn.getItemMeta();
         if (sMeta != null) {
             sMeta.setDisplayName(ChatColor.AQUA + "합치기 (별가루 9개 또는 잔재 9개 → 안정제 1개)");
@@ -5120,16 +5121,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         stopTimeStop(event.getEntity().getUniqueId(), false);
     }
 
-    @EventHandler
-    public void onPlayerQuit(PlayerQuitEvent event) {
-        UUID id = event.getPlayer().getUniqueId();
-        stopTimeStop(id, false);
-        stopNimbusCloud(id);
-        recallAxeThrow(id, true);
-        recallVerticalAxeAnimated(id, true, false);
-        recallYonduArrow(id, true);
-        activeWebSwings.remove(id);
-    }
+
 
     private ItemStack cloneWithAmount(ItemStack src, int amount) {
         ItemStack copy = src.clone();
@@ -5137,12 +5129,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         return copy;
     }
 
-    // ==================== 기존 v13 헬퍼 유지 ====================
-    private boolean isFurnaceType(Material t) { return t == Material.FURNACE || t == Material.BLAST_FURNACE || t == Material.SMOKER; }
-    private void syncFurnaceAndBowInfiniteEffects(Player p) {}
-    private void syncHelmetNightVision(Player p) {}
-    private void syncChestplateMaxHealth(Player p) {}
-    private void syncJumpFlightPermission(Player p) {}
+
 
     public static class StarforceShopSafeZoneListener implements Listener {
 
