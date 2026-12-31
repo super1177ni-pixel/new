@@ -4210,7 +4210,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             RayTraceResult hit = p.getWorld().rayTraceBlocks(p.getEyeLocation(), p.getEyeLocation().getDirection(), WEB_BASE_RANGE, FluidCollisionMode.NEVER, true);
             if (hit != null && hit.getHitPosition() != null) {
                 Location anchor = hit.getHitPosition().toLocation(p.getWorld());
-                activeWebSwings.put(p.getUniqueId(), new ActiveWebSwing(anchor, anchor.distance(p.getLocation()), 40, true));
+                activeWebSwings.put(p.getUniqueId(), new ActiveWebSwing(anchor, anchor.distance(p.getLocation()), 40, true, getStars(item), isTranscended(item)));
                 p.playSound(p.getLocation(), Sound.ENTITY_SPIDER_AMBIENT, 0.8f, 1.8f);
             }
             return;
@@ -4686,7 +4686,10 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             LivingEntity target = (LivingEntity) e.getEntity();
             TotemType t = getHeldTotem(attacker);
             if (t == TotemType.GUILLOTINE) {
-                double max = target.getAttribute(Attribute.GENERIC_MAX_HEALTH).getValue();
+                Attribute maxHpAttr4689 = attr("max_health");
+                double max = (maxHpAttr4689 != null && target.getAttribute(maxHpAttr4689) != null)
+                        ? target.getAttribute(maxHpAttr4689).getValue()
+                        : 20.0;
                 if (target.getHealth() <= max * 0.25 && Math.random() < 0.2) {
                     e.setDamage(9999);
                     attacker.sendMessage(ChatColor.DARK_RED + "[단두대의 토템] 처형 발동!");
@@ -5626,8 +5629,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         mob.setCustomName(role.color + "[" + role.label + " Lv." + stage + "]");
         mob.setCustomNameVisible(true);
         double hp = (role == MobRole.BOSS ? 120 : (role == MobRole.TANK ? 55 : 30)) + stage * 12;
-        if (mob.getAttribute(Attribute.GENERIC_MAX_HEALTH) != null) {
-            mob.getAttribute(Attribute.GENERIC_MAX_HEALTH).setBaseValue(hp);
+        Attribute maxHpAttr5629 = attr("max_health");
+            if (maxHpAttr5629 != null && mob.getAttribute(maxHpAttr5629) != null) {
+            mob.getAttribute(maxHpAttr5629).setBaseValue(hp);
             mob.setHealth(hp);
         }
 
@@ -5953,7 +5957,10 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                         for (Entity near : mob.getNearbyEntities(6, 4, 6)) {
                             if (near instanceof LivingEntity && near.getPersistentDataContainer().has(KEY_WAVE_MOB, PersistentDataType.BYTE)) {
                                 LivingEntity ally = (LivingEntity) near;
-                                double max = ally.getAttribute(Attribute.GENERIC_MAX_HEALTH).getValue();
+                                Attribute maxHpAttr5956 = attr("max_health");
+                double max = (maxHpAttr5956 != null && ally.getAttribute(maxHpAttr5956) != null)
+                        ? ally.getAttribute(maxHpAttr5956).getValue()
+                        : 20.0;
                                 ally.setHealth(Math.min(max, ally.getHealth() + 4.0));
                                 ally.getWorld().spawnParticle(Particle.HEART, ally.getLocation().add(0, 1.5, 0), 3);
                             }
