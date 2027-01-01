@@ -638,10 +638,21 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             }
         }
         nimbusPreviousFlySpeed.clear();
+        try { stopWave(true); } catch (Throwable ignored) {}
+        if (totemPassiveTask != null) { totemPassiveTask.cancel(); }
     }
 
     @Override
     public void onEnable() {
+        this.KEY_STARFORCE = new NamespacedKey(this, "sf_starforce");
+        this.KEY_TRANSCENDED = new NamespacedKey(this, "sf_transcended");
+        this.KEY_WAVE_MOB = new NamespacedKey(this, "sf_wave_mob");
+        this.KEY_MOB_ROLE = new NamespacedKey(this, "sf_mob_role");
+        this.KEY_NPC_TYPE = new NamespacedKey(this, "sf_npc_type");
+        this.totemIdKey = new NamespacedKey(this, "sf_totem_id");
+        this.waveMobKey = new NamespacedKey(this, "sf_wave_mob_key");
+        this.waveRoleKey = new NamespacedKey(this, "sf_wave_role_key");
+
         this.starKey = new NamespacedKey(this, "starforce_level");
         this.transcendKey = new NamespacedKey(this, "sf_transcend");
         this.transcendSigKey = new NamespacedKey(this, "sf_transcend_sig");
@@ -809,6 +820,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 syncJumpFlightPermission(player);
             }
         }, 20L, 20L);
+        try { startTotemPassiveLoop(); } catch (Throwable ignored) {}
+        try { startPassiveTotemTask(); } catch (Throwable ignored) {}
     }
 
     @Override
