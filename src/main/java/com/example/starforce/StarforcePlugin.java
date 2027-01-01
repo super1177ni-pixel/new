@@ -1849,7 +1849,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         int c = 0;
         for (World w : all ? Bukkit.getWorlds() : List.of(p.getWorld())) {
             for (Villager v : w.getEntitiesByClass(Villager.class)) {
-                if (v.getPersistentDataContainer().has(traderNpcKey) && (all || v.getLocation().distanceSquared(p.getLocation()) <= r * r)) { v.remove(); c++; }
+                if (v.getPersistentDataContainer().has(traderNpcKey, PersistentDataType.BYTE) && (all || v.getLocation().distanceSquared(p.getLocation()) <= r * r)) { v.remove(); c++; }
             }
         }
         return c;
@@ -1903,7 +1903,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         public boolean isInShopSafeZone(Location loc) {
             if (loc == null || loc.getWorld() == null) return false;
             for (Villager v : loc.getWorld().getEntitiesByClass(Villager.class)) {
-                if ((v.getPersistentDataContainer().has(traderKey) || v.getPersistentDataContainer().has(roleKey))
+                if ((v.getPersistentDataContainer().has(traderKey, PersistentDataType.BYTE) || v.getPersistentDataContainer().has(roleKey, PersistentDataType.STRING))
                         && v.getLocation().distanceSquared(loc) <= SAFE_ZONE_RADIUS * SAFE_ZONE_RADIUS) return true;
             }
             return false;
@@ -1911,7 +1911,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
         @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
         public void onCombatInSafeZone(EntityDamageByEntityEvent event) {
-            if (isInShopSafeZone(event.getEntity().getLocation()) || isInShopSafeZone(event.getDamager().getLocation())) {
+            Entity victim = event.getEntity();
+            Entity attacker = event.getDamager();
+            Location vLoc = victim != null ? victim.getLocation() : null;
+            Location aLoc = attacker != null ? attacker.getLocation() : null;
+            if (isInShopSafeZone(vLoc) || isInShopSafeZone(aLoc)) {
                 event.setCancelled(true);
             }
         }
@@ -1935,4 +1939,3 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }
     }
 }
-```[cite: 6, 7]
