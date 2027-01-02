@@ -372,6 +372,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private NamespacedKey mythicShieldKey;
     private NamespacedKey KEY_NPC_ROLE;
     private Location templeCenter;
+    private final Map<UUID, Set<UUID>> timeStopFrozenMobs = new HashMap<>();
 
     // ==================== METHODS ====================
     @Override
@@ -545,9 +546,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 player.sendMessage(ChatColor.YELLOW + "NPC " + removed + "명을 제거했습니다.");
                 return true;
             }
-            spawnStarforceTrader(player.getLocation());
             spawnShopRoleNpcs(player.getLocation());
-            player.sendMessage(ChatColor.GREEN + "스타포스 대장장이·가챠·주문서 상인을 소환했습니다.");
+            player.sendMessage(ChatColor.GREEN + "가챠·주문서 상인을 소환했습니다.");
             return true;
         }
         if (args[0].equalsIgnoreCase("shop")) {
@@ -560,8 +560,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 return true;
             }
             Location npcLoc = buildWoodenShop(player);
-            spawnStarforceTrader(npcLoc);
-            spawnShopRoleNpcs(player.getLocation());
+            spawnShopRoleNpcs(npcLoc);
             player.sendMessage(ChatColor.GREEN + "나무 스타포스 대장간 상점을 짓고 NPC와 작업 블록(모루·마법부여대·대장장이 작업대·용광로)을 배치했습니다! (반경 25블록 안전구역)");
             return true;
         }
@@ -988,10 +987,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
     private void activateTimeStop(Player caster, ItemStack item) {
         UUID casterId = caster.getUniqueId();
-        if (!isConsumableEmpowered(item)) {
-            caster.sendMessage(ChatColor.RED + "[타임스톱] 각성 마법서로 각성된 상태에서만 사용할 수 있습니다.");
-            return;
-        }
         if (activeTimeStopTasks.containsKey(casterId)) {
             caster.sendMessage(ChatColor.YELLOW + "[타임스톱] 이미 타임스톱이 발동 중입니다. (중첩 불가)");
             return;
@@ -1045,6 +1040,10 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                     e.setVelocity(new Vector(0, 0, 0));
                     e.setFallDistance(0f);
                     if (e instanceof Mob mob) {
+                        if (mob.hasAI()) {
+                            mob.setAI(false);
+                            timeStopFrozenMobs.computeIfAbsent(casterId, k -> new HashSet<>()).add(mob.getUniqueId());
+                        }
                         mob.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 5, 255, false, false, false));
                     } else if (e instanceof Player target) {
                         target.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 5, 255, false, false, false));
@@ -1852,7 +1851,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         if (meta != null) {
             meta.setDisplayName(ChatColor.AQUA + "" + ChatColor.BOLD + "타임스톱 마법서 (시계)");
             meta.setLore(List.of(
-                    ChatColor.GRAY + "각성 마법서로 각성해야 사용 가능",
+                    ChatColor.GRAY + "우클릭으로 사용",
                     ChatColor.GRAY + "1회용 · 반경 30블록 · 10초 무딜 정지",
                     ChatColor.GRAY + "시전자 외 이동/투사체/낙하/대시 차단",
                     ChatColor.DARK_GRAY + "쿨타임 5분 · 중첩 방지"
@@ -2588,7 +2587,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private boolean isTimeStopItem(ItemStack item) {
         if (item == null || item.getType().isAir() || !item.hasItemMeta()) return false;
         String special = item.getItemMeta().getPersistentDataContainer().get(specialItemKey, PersistentDataType.STRING);
-        return "timestop".equals(special);
+        return "timestop".equals(special)
+                || "TIME_CLOCK".equals(item.getItemMeta().getPersistentDataContainer().get(KEY_CUSTOM_ITEM, PersistentDataType.STRING));
     }
 
     private boolean isTranscended(ItemStack item) {
@@ -3259,6 +3259,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
         ItemStack held = p.getInventory().getItemInMainHand();
         if (held != null && isEnhanceable(held)) {
+            // 원본에 표식을 남겨, 클리어 때 복사본 지급 없이 원본을 강화
+            ItemMeta heldMeta = held.getItemMeta();
+            heldMeta.getPersistentDataContainer().set(new NamespacedKey(this, "sf_altar_id"), PersistentDataType.STRING, UUID.randomUUID().toString());
+            held.setItemMeta(heldMeta);
+            p.getInventory().setItemInMainHand(held);
             altarOfferings.put(p.getUniqueId(), held.clone());
             p.sendMessage(ChatColor.GOLD + "[제단] 장비 등록 완료: " + getItemDisplayName(held));
         }
@@ -3894,11 +3899,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                         }
                     }
                 }
-                case "TIME_CLOCK" -> {
-                    if (!checkCooldown(p, "clock", 15000)) return;
-                    timeStopUntil.put(p.getUniqueId(), System.currentTimeMillis() + 4000L);
-                    p.sendMessage(ChatColor.YELLOW + "주변 시간이 4초간 정지됩니다!");
-                }
+                case "TIME_CLOCK" -> { } // onBlockInteract 에서만 처리
                 case "GRENADE" -> {
                     if (!checkCooldown(p, "grenade", 1500)) return;
                     Snowball proj = p.launchProjectile(Snowball.class);
@@ -4314,9 +4315,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         // 타임스톱 시계
         String sp = item.hasItemMeta() ? item.getItemMeta().getPersistentDataContainer().get(specialItemKey, PersistentDataType.STRING) : null;
         if ("timestop".equals(sp)) {
-            event.setCancelled(true);
-            activateTimeStop(p);
-            return;
+            return; // onBlockInteract 에서만 처리
         }
 
         // 엔더진주 결계 토글
@@ -4821,6 +4820,14 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }
     }
 
+    private void syncAllPlayerStates(Player p) {
+        syncChestplateMaxHealth(p);
+        syncJumpFlightPermission(p);
+        syncHelmetNightVision(p);
+        syncFurnaceAndBowInfiniteEffects(p);
+        clearShieldCooldownIfMax(p);
+    }
+
     private void onWaveClear(Player owner, int stage) {
         waveActive = false;
         owner.getWorld().playSound(owner.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.0f);
@@ -4829,23 +4836,28 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         owner.getInventory().addItem(createStardust(stage * 3));
 
         ItemStack offered = altarOfferings.remove(owner.getUniqueId());
-        if (offered != null && isEnhanceable(offered)) {
-            if (stage >= 9) {
-                applyEnhancement(offered, 10, true);
-                owner.getInventory().addItem(offered);
-                owner.sendMessage(ChatColor.LIGHT_PURPLE + "[제단 보상] 등록 장비가 10성(10강) + 초월 완료되었습니다!");
-            } else if (stage >= 6) {
-                applyEnhancement(offered, 10, false);
-                owner.getInventory().addItem(offered);
-                owner.sendMessage(ChatColor.AQUA + "[제단 보상] 등록 장비가 10성(10강)으로 강화되었습니다!");
-            } else {
-                int cur = getStarforce(offered);
-                int next = Math.min(10, cur + (stage >= 4 ? 2 : 1));
-                applyEnhancement(offered, next, isTranscended(offered));
-                owner.getInventory().addItem(offered);
-                owner.sendMessage(ChatColor.GREEN + "[제단 보상] 등록 장비가 " + next + "성으로 강화되었습니다!");
-            }
+        if (offered == null || !offered.hasItemMeta()) return;
+        NamespacedKey altarKey = new NamespacedKey(this, "sf_altar_id");
+        String altarId = offered.getItemMeta().getPersistentDataContainer().get(altarKey, PersistentDataType.STRING);
+        if (altarId == null) return;
+
+        PlayerInventory inv = owner.getInventory();
+        for (int slot = 0; slot < inv.getSize(); slot++) {
+            ItemStack item = inv.getItem(slot);
+            if (item == null || !item.hasItemMeta()
+                    || !altarId.equals(item.getItemMeta().getPersistentDataContainer().get(altarKey, PersistentDataType.STRING))) continue;
+
+            int cur = getStars(item);
+            int next = stage >= 6 ? MAX_STARSSS : Math.min(MAX_STARSSS, cur + (stage >= 4 ? 2 : 1));
+            setStarsAndStats(item, next);
+            if (stage >= 9) setTranscended(item, true);
+            refreshLore(item);
+            inv.setItem(slot, item);
+            syncAllPlayerStates(owner);
+            owner.sendMessage(ChatColor.GREEN + "[제단 보상] 등록 장비가 " + next + "성" + (stage >= 9 ? " + 초월" : "") + "이 되었습니다!");
+            return;
         }
+        owner.sendMessage(ChatColor.RED + "[제단] 등록한 장비가 인벤토리에 없어 강화 보상을 받지 못했습니다.");
     }
 
     @EventHandler
@@ -5749,16 +5761,18 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
 
         mob.setCustomName(role.color + "[" + role.label + " Lv." + stage + "]");
         mob.setCustomNameVisible(true);
-        double hp = (role == MobRole.BOSS ? 120 : (role == MobRole.TANK ? 55 : 30)) + stage * 12;
+        double hp = (role == MobRole.BOSS ? 300 : (role == MobRole.TANK ? 80 : 40)) + stage * (role == MobRole.BOSS ? 60 : 15);
         Attribute maxHpAttr5629 = attr("max_health");
             if (maxHpAttr5629 != null && mob.getAttribute(maxHpAttr5629) != null) {
             mob.getAttribute(maxHpAttr5629).setBaseValue(hp);
             mob.setHealth(hp);
         }
 
-        if (stage >= 5 && mob.getEquipment() != null) {
-            mob.getEquipment().setChestplate(new ItemStack(Material.NETHERITE_CHESTPLATE));
-            mob.getEquipment().setHelmet(new ItemStack(Material.NETHERITE_HELMET));
+        equipWaveMob(mob, role, stage);
+        mob.setRemoveWhenFarAway(false);
+        Attribute speedAttr = attr("movement_speed");
+        if (speedAttr != null && mob.getAttribute(speedAttr) != null && (role == MobRole.RUSHER || role == MobRole.BOSS)) {
+            mob.getAttribute(speedAttr).setBaseValue(mob.getAttribute(speedAttr).getBaseValue() * 1.25);
         }
 
         mob.getPersistentDataContainer().set(KEY_WAVE_MOB, PersistentDataType.BYTE, (byte) 1);
@@ -5890,22 +5904,64 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         World w = center.getWorld();
         if (w == null) return;
 
-        int totalCount = 3 + stage * 2;
+        int totalCount = 10 + stage * 6; // 1단계 16마리, 10단계 70마리
+        ThreadLocalRandom rng = ThreadLocalRandom.current();
         for (int i = 0; i < totalCount; i++) {
             double angle = (2 * Math.PI / totalCount) * i;
-            Location spawn = center.clone().add(Math.cos(angle) * 5.0, 0.5, Math.sin(angle) * 5.0);
+            double radius = 4.0 + rng.nextDouble() * 3.0;
+            Location spawn = center.clone().add(Math.cos(angle) * radius, 0.5, Math.sin(angle) * radius);
 
             MobRole role;
-            if (stage <= 2) role = (i % 3 == 0) ? MobRole.RANGER : MobRole.RUSHER;
-            else if (stage <= 5) role = (i % 4 == 0) ? MobRole.MEDIC : (i % 3 == 0 ? MobRole.TANK : (i % 2 == 0 ? MobRole.RANGER : MobRole.RUSHER));
-            else role = (i % 5 == 0) ? MobRole.MEDIC : (i % 3 == 0 ? MobRole.TANK : MobRole.RUSHER);
+            if (i % 10 == 0 && stage >= 3) role = MobRole.MEDIC;
+            else if (i % 5 == 0) role = MobRole.TANK;
+            else if (i % 4 == 0) role = MobRole.RANGER;
+            else role = MobRole.RUSHER;
 
             spawnRoleMob(w, spawn, role, stage);
         }
 
-        if (stage % 3 == 0 || stage == 10) {
-            spawnRoleMob(w, center.clone().add(0, 1, 4), MobRole.BOSS, stage);
+        int bosses = stage >= 3 ? 1 + stage / 5 : 0; // 3~4단계 1, 5~9단계 2, 10단계 3
+        for (int i = 0; i < bosses; i++) {
+            spawnRoleMob(w, center.clone().add(i * 2 - 2, 1, 4), MobRole.BOSS, stage);
         }
+    }
+
+    private void equipWaveMob(LivingEntity mob, MobRole role, int stage) {
+        EntityEquipment eq = mob.getEquipment();
+        if (eq == null) return;
+        String tier = stage <= 2 ? "IRON" : stage <= 6 ? "DIAMOND" : "NETHERITE";
+
+        // 투구가 있어야 낮에 햇빛에 타지 않음
+        eq.setHelmet(new ItemStack(Material.valueOf(tier + "_HELMET")));
+        if (stage >= 3 || role == MobRole.TANK || role == MobRole.BOSS) {
+            eq.setChestplate(new ItemStack(Material.valueOf(tier + "_CHESTPLATE")));
+        }
+        if (stage >= 5) {
+            eq.setLeggings(new ItemStack(Material.valueOf(tier + "_LEGGINGS")));
+            eq.setBoots(new ItemStack(Material.valueOf(tier + "_BOOTS")));
+        }
+
+        ItemStack weapon = null;
+        if (role == MobRole.RUSHER) weapon = new ItemStack(Material.valueOf(tier + "_SWORD"));
+        else if (role == MobRole.TANK || role == MobRole.BOSS) weapon = new ItemStack(Material.valueOf(tier + "_AXE"));
+        else if (role == MobRole.RANGER) weapon = new ItemStack(Material.BOW);
+
+        if (weapon != null) {
+            ItemMeta meta = weapon.getItemMeta();
+            if (meta != null) {
+                Enchantment ench = Registry.ENCHANTMENT.get(NamespacedKey.minecraft(role == MobRole.RANGER ? "power" : "sharpness"));
+                if (ench != null) meta.addEnchant(ench, Math.max(1, stage / 2), true);
+                weapon.setItemMeta(meta);
+            }
+            eq.setItemInMainHand(weapon);
+        }
+
+        // 몹 장비는 드롭되지 않게
+        eq.setHelmetDropChance(0f);
+        eq.setChestplateDropChance(0f);
+        eq.setLeggingsDropChance(0f);
+        eq.setBootsDropChance(0f);
+        eq.setItemInMainHandDropChance(0f);
     }
 
     private LivingEntity spawnWaveRoleMob(World world, Location loc, String role, double hpScale, double dmgScale) {
@@ -6223,6 +6279,12 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private void stopTimeStop(UUID casterId, boolean playEndEffect) {
         BukkitTask task = activeTimeStopTasks.remove(casterId);
         if (task != null) task.cancel();
+        Set<UUID> frozen = timeStopFrozenMobs.remove(casterId);
+        if (frozen != null) {
+            for (UUID mobId : frozen) {
+                if (Bukkit.getEntity(mobId) instanceof Mob mob) mob.setAI(true);
+            }
+        }
         Location center = timeStopCenters.remove(casterId);
         Player caster = Bukkit.getPlayer(casterId);
         if (playEndEffect && caster != null && caster.isOnline() && center != null && center.getWorld() != null) {
@@ -7265,9 +7327,14 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private void spawnShopRoleNpcs(Location base) {
         World w = base.getWorld();
         if (w == null) return;
-        Villager gachaNpc = (Villager) w.spawnEntity(base.clone().add(1.5, 0, 0), EntityType.VILLAGER);
+        Vector forward = base.getDirection().setY(0);
+        if (forward.lengthSquared() < 1e-4) forward = new Vector(0, 0, 1);
+        forward.normalize();
+        // NPC가 바라보는 방향의 좌우로 배치 (카운터 뒤, 상점 안)
+        Vector side = new Vector(-forward.getZ(), 0, forward.getX()).multiply(1.5);
+        Villager gachaNpc = (Villager) w.spawnEntity(base.clone().add(side), EntityType.VILLAGER);
         setupRoleVillager(gachaNpc, ChatColor.LIGHT_PURPLE + "가챠 상인", "gacha");
-        Villager scrollNpc = (Villager) w.spawnEntity(base.clone().add(-1.5, 0, 0), EntityType.VILLAGER);
+        Villager scrollNpc = (Villager) w.spawnEntity(base.clone().subtract(side), EntityType.VILLAGER);
         setupRoleVillager(scrollNpc, ChatColor.AQUA + "강화·주문서 상인", "scroll");
     }
 
@@ -7277,6 +7344,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         v.setAI(false);
         v.setInvulnerable(true);
         v.setSilent(true);
+        v.setPersistent(true);
         v.getPersistentDataContainer().set(KEY_NPC_ROLE, PersistentDataType.STRING, role);
     }
 
@@ -7421,7 +7489,8 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         public boolean isStarforceTrader(Entity entity) {
             if (!(entity instanceof Villager villager)) return false;
             Byte tag = villager.getPersistentDataContainer().get(traderNpcKey, PersistentDataType.BYTE);
-            return tag != null && tag == (byte) 1;
+            if (tag != null && tag == (byte) 1) return true;
+            return villager.getPersistentDataContainer().has(new NamespacedKey(plugin, "sf_npc_role"), PersistentDataType.STRING);
         }
 
         @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
