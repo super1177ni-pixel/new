@@ -372,6 +372,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private NamespacedKey mythicShieldKey;
     private NamespacedKey KEY_NPC_ROLE;
     private Location templeCenter;
+    private final Set<UUID> chainDamageGuard = new HashSet<>();
     private final Map<UUID, Set<UUID>> timeStopFrozenMobs = new HashMap<>();
 
     // ==================== METHODS ====================
@@ -4764,7 +4765,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             } else if (t == TotemType.AEGIS) {
                 e.setDamage(e.getDamage() * 0.7);
             } else if (t == TotemType.MIRROR && e.getDamager() instanceof LivingEntity) {
-                ((LivingEntity) e.getDamager()).damage(e.getDamage() * 0.25, victim);
+                UUID victimId = victim.getUniqueId();
+                if (chainDamageGuard.add(victimId)) {
+                    try { ((LivingEntity) e.getDamager()).damage(e.getDamage() * 0.25, victim); }
+                    finally { chainDamageGuard.remove(victimId); }
+                }
             }
         }
 
@@ -4783,7 +4788,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 }
             } else if (t == TotemType.THUNDER && Math.random() < 0.15) {
                 target.getWorld().strikeLightningEffect(target.getLocation());
-                target.damage(6.0, attacker);
+                UUID attackerId = attacker.getUniqueId();
+                if (chainDamageGuard.add(attackerId)) {
+                    try { target.damage(6.0, attacker); }
+                    finally { chainDamageGuard.remove(attackerId); }
+                }
             } else if (t == TotemType.EXECUTIONER && target.getPersistentDataContainer().has(KEY_WAVE_MOB, PersistentDataType.BYTE)) {
                 e.setDamage(e.getDamage() * 1.25);
             }
@@ -4978,8 +4987,15 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             c.getWorld().spawnParticle(Particle.SONIC_BOOM, c, awakenedWeapon ? 4 : 2);
             double sonicDmg = SPEAR_SONIC_DAMAGE * (awakenedWeapon ? 1.25 : 1.0);
             double sonicRad = SPEAR_SONIC_RADIUS + (awakenedWeapon ? 1.5 : 0.0);
-            for (Entity e : c.getWorld().getNearbyEntities(c, sonicRad, sonicRad, sonicRad)) {
-                if (e instanceof LivingEntity le && !le.getUniqueId().equals(atkId)) le.damage(sonicDmg, player);
+            // 음파 피해가 이 이벤트를 다시 부르므로, 안쪽 호출에서는 음파를 또 터뜨리지 않음
+            if (chainDamageGuard.add(atkId)) {
+                try {
+                    for (Entity e : c.getWorld().getNearbyEntities(c, sonicRad, sonicRad, sonicRad)) {
+                        if (e instanceof LivingEntity le && !le.getUniqueId().equals(atkId)) le.damage(sonicDmg, player);
+                    }
+                } finally {
+                    chainDamageGuard.remove(atkId);
+                }
             }
         }
     }
