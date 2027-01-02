@@ -1,5 +1,10 @@
 package com.example.starforce;
 
+import org.bukkit.inventory.meta.FireworkMeta;
+import org.bukkit.entity.Firework;
+import org.bukkit.Color;
+import org.bukkit.FireworkEffect;
+import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.event.inventory.PrepareAnvilEvent;
 import org.bukkit.event.enchantment.EnchantItemEvent;
@@ -154,7 +159,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private static final List<String> GIVE_ITEMS = List.of(
             "enchant", "enhance", "echo", "book", "magicbook",
             "spectral_arrow", "ender_pearl", "nether_star", "chorus", "nimbus", "webshooter",
-            "timestop", "smoke", "grenade", "stardust", "safeguard", "ruined", "mythic_shield"
+            "timestop", "smoke", "grenade", "stardust", "safeguard", "ruined", "mythic_shield", "sure_enhance", "sure_transcend", "gacha_box"
     );
     private static final double GRENADE_DAMAGE = 42.0;
     private static final float GRENADE_EXPLOSION_POWER = 3.5f;
@@ -372,6 +377,11 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private NamespacedKey mythicShieldKey;
     private NamespacedKey KEY_NPC_ROLE;
     private Location templeCenter;
+    private UUID waveOwnerId;
+    private int waveSpawnsLeft = 0;
+    private int waveSerial = 0;
+    private static final double WAVE_BARRIER_RADIUS = 18.0;
+    private static final double WAVE_DIFFICULTY = 3.0; // 웨이브 몹 체력 배수 (클수록 어려움)
     private final Set<UUID> chainDamageGuard = new HashSet<>();
     private final Map<UUID, Set<UUID>> timeStopFrozenMobs = new HashMap<>();
 
@@ -649,6 +659,9 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 case "safeguard" -> createSafeguard(amount);
                 case "ruined" -> createRuinedItem(amount);
                 case "mythic_shield" -> createMythicShield();
+                case "gacha_box" -> createGachaBox(amount);
+                case "sure_enhance" -> createSureEnhanceTicket(amount);
+                case "sure_transcend" -> createSureTranscendTicket(amount);
                 default -> null;
             };
             if (item == null) {
@@ -1247,7 +1260,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         return (main != null && main.getType() == Material.BOW) ? main : handItem;
     }
 
-    // ==================== TEMPLE GENERATOR ====================
     private void buildTemple(Location center) {
         World w = center.getWorld();
         if (w == null) return;
@@ -1255,25 +1267,35 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         int cy = center.getBlockY();
         int cz = center.getBlockZ();
 
-        int radius = 7;
+        int radius = 20;
         for (int x = -radius; x <= radius; x++) {
             for (int z = -radius; z <= radius; z++) {
                 double dist = Math.sqrt(x * x + z * z);
-                if (dist <= radius) {
-                    Material floorMat = (dist > radius - 1.2) ? Material.STONE_BRICKS : Material.DEEPSLATE_TILES;
-                    if (Math.abs(x) == 0 || Math.abs(z) == 0) floorMat = Material.POLISHED_BLACKSTONE_BRICKS;
-                    w.getBlockAt(cx + x, cy - 1, cz + z).setType(floorMat);
-                    for (int y = 0; y <= 6; y++) {
-                        w.getBlockAt(cx + x, cy + y, cz + z).setType(Material.AIR);
-                    }
+                if (dist > radius) continue;
+                Material floor = dist > radius - 1.5 ? Material.STONE_BRICKS : Material.DEEPSLATE_TILES;
+                if (x == 0 || z == 0 || Math.abs(dist - 10) < 0.7) floor = Material.POLISHED_BLACKSTONE_BRICKS;
+                w.getBlockAt(cx + x, cy - 1, cz + z).setType(floor);
+                for (int y = 0; y <= 14; y++) {
+                    w.getBlockAt(cx + x, cy + y, cz + z).setType(Material.AIR);
+                }
+                // 외벽 (동서남북은 입구)
+                if (dist > radius - 1.0 && Math.abs(x) > 3 && Math.abs(z) > 3) {
+                    for (int y = 0; y <= 3; y++) w.getBlockAt(cx + x, cy + y, cz + z).setType(Material.STONE_BRICKS);
                 }
             }
         }
 
-        int[][] corners = {{-5, -5}, {-5, 5}, {5, -5}, {5, 5}};
-        for (int[] c : corners) {
-            for (int y = 0; y <= 5; y++) {
-                w.getBlockAt(cx + c[0], cy + y, cz + c[1]).setType(y == 5 ? Material.SHROOMLIGHT : Material.QUARTZ_PILLAR);
+        // 큰 기둥 8개
+        for (int i = 0; i < 8; i++) {
+            double angle = Math.PI / 8 + i * Math.PI / 4;
+            int px = cx + (int) Math.round(Math.cos(angle) * 16);
+            int pz = cz + (int) Math.round(Math.sin(angle) * 16);
+            for (int dx = 0; dx <= 1; dx++) {
+                for (int dz = 0; dz <= 1; dz++) {
+                    for (int y = 0; y <= 10; y++) {
+                        w.getBlockAt(px + dx, cy + y, pz + dz).setType(y == 10 ? Material.SHROOMLIGHT : Material.QUARTZ_PILLAR);
+                    }
+                }
             }
         }
 
@@ -1540,26 +1562,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     }
 
     private boolean consumeStardust(Player p, int amount) {
-        int total = 0;
-        for (ItemStack it : p.getInventory().getContents()) {
-            if (it != null && it.getType() == Material.GLOWSTONE_DUST && it.hasItemMeta()
-                    && ChatColor.stripColor(it.getItemMeta().getDisplayName()).contains("스타더스트")) {
-                total += it.getAmount();
-            }
-        }
-        if (total < amount) return false;
-
-        int remain = amount;
-        for (int i = 0; i < p.getInventory().getSize() && remain > 0; i++) {
-            ItemStack it = p.getInventory().getItem(i);
-            if (it != null && it.getType() == Material.GLOWSTONE_DUST && it.hasItemMeta()
-                    && ChatColor.stripColor(it.getItemMeta().getDisplayName()).contains("스타더스트")) {
-                int take = Math.min(remain, it.getAmount());
-                it.setAmount(it.getAmount() - take);
-                remain -= take;
-            }
-        }
-        return true;
+        return consumeTaggedAmount(p, "stardust", amount);
     }
 
     private boolean consumeTaggedAmount(Player player, String tag, int amount) {
@@ -2295,6 +2298,10 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             if (nextStars >= 8) {
                 Bukkit.broadcastMessage(ChatColor.GOLD + "[알림] " + player.getName() + "님이 " + nextStars + "★ 강화에 성공했습니다!");
             }
+            return false;
+        } else if (consumeScroll(player, "safeguard")) {
+            player.playSound(player.getLocation(), Sound.ITEM_SHIELD_BLOCK, 1f, 1.1f);
+            player.sendMessage(ChatColor.GOLD + "[강화 안정제] 강화는 실패했지만 안정제 1개를 쓰고 " + currentStars + "★를 지켰습니다!");
             return false;
         } else if (roll < rate[0] + rate[1]) {
             String itemName = item.getType().name();
@@ -3797,78 +3804,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         }
     }
 
-    @EventHandler
-    public void onGuiClick(InventoryClickEvent event) {
-        if (!(event.getWhoClicked() instanceof Player p)) return;
-        String title = event.getView().getTitle();
-        if (!title.equals(ENHANCE_GUI_TITLE) && !title.equals(ENCHANT_GUI_TITLE)
-                && !title.equals(FURNACE_GUI_TITLE) && !title.equals(TRANSCEND_GUI_TITLE)) {
-            return;
-        }
-        event.setCancelled(true);
-        ItemStack hand = p.getInventory().getItemInMainHand();
-        int slot = event.getRawSlot();
 
-        if (title.equals(ENHANCE_GUI_TITLE) && slot == 13) {
-            if (!isTargetEquipment(hand.getType())) {
-                p.sendMessage(ChatColor.RED + "강화 가능한 장비를 손에 들어주세요.");
-                return;
-            }
-            int cur = getStars(hand);
-            if (cur >= MAX_STARSSS) {
-                p.sendMessage(ChatColor.YELLOW + "이미 최대 스타포스(10성)입니다.");
-                return;
-            }
-            double roll = ThreadLocalRandom.current().nextDouble();
-            double success = RATES[cur][0];
-            double boom = RATES[cur][1];
-            if (roll < success) {
-                setStarsAndStats(hand, cur + 1);
-                p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1.2f);
-                p.sendMessage(ChatColor.GREEN + "[강화 성공] " + (cur + 1) + "성 달성!");
-            } else if (roll < success + boom) {
-                setStarsAndStats(hand, 0);
-                p.playSound(p.getLocation(), Sound.ENTITY_GENERIC_EXPLODE, 1f, 0.8f);
-                p.sendMessage(ChatColor.DARK_RED + "[파괴] 장비가 0성으로 초기화되었습니다.");
-            } else {
-                p.playSound(p.getLocation(), Sound.BLOCK_ANVIL_LAND, 1f, 0.7f);
-                p.sendMessage(ChatColor.RED + "[강화 실패] 단계가 유지됩니다.");
-            }
-            syncChestplateMaxHealth(p);
-            syncHelmetNightVision(p);
-            syncJumpFlightPermission(p);
-            syncFurnaceAndBowInfiniteEffects(p);
-        } else if (title.equals(ENCHANT_GUI_TITLE) && slot == 13) {
-            if (!isTargetEquipment(hand.getType())) {
-                p.sendMessage(ChatColor.RED + "손에 장비를 들어주세요.");
-                return;
-            }
-            int lines = getEnchantLines(hand);
-            if (lines < MAX_ENCHANT_LINES && ThreadLocalRandom.current().nextDouble() < LINE_EXPAND_CHANCE) {
-                lines++;
-                ItemMeta m = hand.getItemMeta();
-                if (m != null) {
-                    m.getPersistentDataContainer().set(enchantLinesKey, PersistentDataType.INTEGER, lines);
-                    hand.setItemMeta(m);
-                }
-            }
-            refreshLore(hand);
-            p.playSound(p.getLocation(), Sound.BLOCK_ENCHANTMENT_TABLE_USE, 1f, 1.2f);
-            p.sendMessage(ChatColor.LIGHT_PURPLE + "[마법부여] 현재 옵션 줄 수: " + lines + "/" + MAX_ENCHANT_LINES);
-        } else if (title.equals(FURNACE_GUI_TITLE)) {
-            if (slot == 11 && isTargetEquipment(hand.getType())) {
-                int stars = Math.max(1, getStars(hand));
-                hand.setAmount(0);
-                p.getInventory().addItem(createStardust(stars * 2));
-                p.sendMessage(ChatColor.YELLOW + "[용광로] 스타더스트 " + (stars * 2) + "개 획득!");
-            } else if (slot == 15) {
-                p.getInventory().addItem(createEchoShard(1));
-                p.sendMessage(ChatColor.AQUA + "[용광로] 초월석 1개 지급.");
-            }
-        } else if (title.equals(TRANSCEND_GUI_TITLE) && slot == 13) {
-            attemptTranscend(p, hand);
-        }
-    }
 
     // ==================== EVENTS ====================
 
@@ -4053,8 +3989,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 } else {
                     player.sendMessage(ChatColor.RED + "[용광로] 별가루 9개 또는 파괴된 잔재 9개가 필요합니다.");
                 }
-            } else if (slot == 22) {
-                attemptAwaken(player, player.getInventory().getItemInMainHand());
             }
             return;
         }
@@ -4280,6 +4214,10 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     @EventHandler
     public void onPlayerDeath(PlayerDeathEvent event) {
         stopTimeStop(event.getEntity().getUniqueId(), false);
+        if (waveActive && event.getEntity().getUniqueId().equals(waveOwnerId)) {
+            stopWave(true);
+            Bukkit.broadcastMessage(ChatColor.RED + "[웨이브 실패] " + event.getEntity().getName() + "님이 쓰러졌습니다.");
+        }
     }
 
     // ==================== 상호작용 / 투사체 / 이동 이벤트 ====================
@@ -4837,12 +4775,154 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         clearShieldCooldownIfMax(p);
     }
 
+    private ItemStack createGachaBox(int amount) {
+        ItemStack box = new ItemStack(Material.CHEST, Math.max(1, Math.min(64, amount)));
+        ItemMeta meta = box.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName(ChatColor.LIGHT_PURPLE + "스타포스 가챠 상자");
+            meta.setLore(List.of(ChatColor.GRAY + "땅에 설치하면 열립니다."));
+            meta.getPersistentDataContainer().set(new NamespacedKey(this, "sf_gacha_box"), PersistentDataType.BYTE, (byte) 1);
+            box.setItemMeta(meta);
+        }
+        return box;
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onGachaBoxPlace(BlockPlaceEvent event) {
+        ItemStack hand = event.getItemInHand();
+        if (!hand.hasItemMeta() || !hand.getItemMeta().getPersistentDataContainer()
+                .has(new NamespacedKey(this, "sf_gacha_box"), PersistentDataType.BYTE)) return;
+        event.setCancelled(true); // 블록은 놓지 않고 연출만
+        Player player = event.getPlayer();
+        Location loc = event.getBlock().getLocation().add(0.5, 0.2, 0.5);
+        EquipmentSlot slot = event.getHand();
+        // 설치 이벤트가 끝난 다음 틱에 상자를 1개 소모
+        Bukkit.getScheduler().runTask(this, () -> {
+            ItemStack current = player.getInventory().getItem(slot);
+            if (current == null || !current.hasItemMeta() || !current.getItemMeta().getPersistentDataContainer()
+                    .has(new NamespacedKey(this, "sf_gacha_box"), PersistentDataType.BYTE)) return;
+            current.setAmount(current.getAmount() - 1);
+            openGachaBox(player, loc);
+        });
+    }
+
+    private void openGachaBox(Player player, Location loc) {
+        int roll = ThreadLocalRandom.current().nextInt(100);
+        ItemStack prize = rollDiamondGachaItem(roll);
+        String grade = roll < 45 ? ChatColor.GRAY + "일반" : roll < 70 ? ChatColor.GREEN + "고급"
+                : roll < 85 ? ChatColor.AQUA + "희귀" : roll < 95 ? ChatColor.LIGHT_PURPLE + "영웅"
+                : ChatColor.GOLD + "" + ChatColor.BOLD + "전설";
+        ItemMeta meta = prize.getItemMeta();
+        if (meta != null) {
+            List<String> lore = meta.hasLore() ? new ArrayList<>(meta.getLore()) : new ArrayList<>();
+            lore.add(ChatColor.WHITE + "등급: " + grade);
+            meta.setLore(lore);
+            prize.setItemMeta(meta);
+        }
+
+        for (int i = 0; i < 8; i++) {
+            Bukkit.getScheduler().runTaskLater(this, () -> launchGachaFirework(loc), i * 5L);
+        }
+        Bukkit.getScheduler().runTaskLater(this, () -> {
+            String name = getItemDisplayName(prize);
+            if (player.isOnline()) {
+                giveOrDrop(player, prize);
+                player.sendMessage(ChatColor.GOLD + "[가챠] [" + grade + ChatColor.GOLD + "] " + name + ChatColor.GOLD + " 획득!");
+            } else {
+                loc.getWorld().dropItemNaturally(loc, prize);
+            }
+            if (roll >= 95) {
+                Bukkit.broadcastMessage(ChatColor.GOLD + "★ [전설] " + player.getName() + "님이 " + name + ChatColor.GOLD + "을(를) 뽑았습니다! ★");
+            }
+        }, 45L);
+    }
+
+    private void launchGachaFirework(Location loc) {
+        ThreadLocalRandom rng = ThreadLocalRandom.current();
+        Location at = loc.clone().add(rng.nextDouble(-1.5, 1.5), rng.nextDouble(0.5, 2.5), rng.nextDouble(-1.5, 1.5));
+        Firework fw = (Firework) at.getWorld().spawnEntity(at, EntityType.FIREWORK_ROCKET);
+        FireworkMeta meta = fw.getFireworkMeta();
+        meta.addEffect(FireworkEffect.builder()
+                .with(FireworkEffect.Type.BALL_LARGE)
+                .withColor(Color.fromRGB(rng.nextInt(256), rng.nextInt(256), rng.nextInt(256)))
+                .withFade(Color.WHITE)
+                .flicker(true)
+                .build());
+        fw.setFireworkMeta(meta);
+        fw.getPersistentDataContainer().set(new NamespacedKey(this, "sf_gacha_firework"), PersistentDataType.BYTE, (byte) 1);
+        fw.detonate();
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onGachaFireworkDamage(EntityDamageByEntityEvent event) {
+        if (event.getDamager() instanceof Firework fw && fw.getPersistentDataContainer()
+                .has(new NamespacedKey(this, "sf_gacha_firework"), PersistentDataType.BYTE)) {
+            event.setCancelled(true);
+        }
+    }
+
+    private ItemStack createSureEnhanceTicket(int amount) {
+        return createScroll("sure_enhance", ChatColor.GOLD + "강화 확정권", "인벤토리에서 집어 장비 위에 클릭하면 100% +1성", amount);
+    }
+
+    private ItemStack createSureTranscendTicket(int amount) {
+        return createScroll("sure_transcend", ChatColor.AQUA + "초월 확정권", "인벤토리에서 집어 10성 장비 위에 클릭하면 100% 초월", amount);
+    }
+
+    private void giveOrDrop(Player player, ItemStack item) {
+        player.getInventory().addItem(item).values()
+                .forEach(left -> player.getWorld().dropItemNaturally(player.getLocation(), left));
+    }
+
+    @EventHandler
+    public void onSureTicketUse(InventoryClickEvent event) {
+        if (!(event.getWhoClicked() instanceof Player player)) return;
+        ItemStack ticket = event.getCursor();
+        if (ticket == null || !ticket.hasItemMeta()) return;
+        String type = ticket.getItemMeta().getPersistentDataContainer().get(scrollTypeKey, PersistentDataType.STRING);
+        boolean enhance = "sure_enhance".equals(type);
+        if (!enhance && !"sure_transcend".equals(type)) return;
+        if (!(event.getClickedInventory() instanceof PlayerInventory) || !event.isLeftClick()) return;
+        ItemStack target = event.getCurrentItem();
+        if (target == null || !isTargetEquipment(target.getType()) || target.getAmount() != 1) return;
+        event.setCancelled(true);
+
+        int stars = getStars(target);
+        if (enhance) {
+            if (stars >= MAX_STARSSS) {
+                player.sendMessage(ChatColor.RED + "이미 10성입니다.");
+                return;
+            }
+            setStarsAndStats(target, stars + 1);
+        } else {
+            if (stars < MAX_STARSSS || isTranscended(target)) {
+                player.sendMessage(ChatColor.RED + "초월하지 않은 10성 장비에만 쓸 수 있습니다.");
+                return;
+            }
+            setTranscended(target, true);
+        }
+        refreshLore(target);
+        event.setCurrentItem(target);
+        ticket.setAmount(ticket.getAmount() - 1);
+        player.setItemOnCursor(ticket);
+        player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1f, 1.2f);
+        player.sendMessage(ChatColor.GREEN + (enhance ? "[확정권] " + (stars + 1) + "성 강화 성공!" : "[확정권] 초월 성공!"));
+        Bukkit.getScheduler().runTask(this, () -> syncAllPlayerStates(player));
+    }
+
     private void onWaveClear(Player owner, int stage) {
         waveActive = false;
         owner.getWorld().playSound(owner.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.0f);
         Bukkit.broadcastMessage(ChatColor.GOLD + "★ [웨이브 클리어] " + owner.getName() + "님이 제 " + stage + " 단계를 정복했습니다!");
 
         owner.getInventory().addItem(createStardust(stage * 3));
+
+        int enhanceTickets = 1 + (stage - 1) / 3;              // 1~3단계 1장 … 10단계 4장
+        int transcendTickets = stage >= 10 ? 2 : (stage >= 8 ? 1 : 0);
+        giveOrDrop(owner, createSureEnhanceTicket(enhanceTickets));
+        if (transcendTickets > 0) giveOrDrop(owner, createSureTranscendTicket(transcendTickets));
+        owner.sendMessage(ChatColor.GOLD + "[웨이브 보상] 강화 확정권 " + enhanceTickets + "장"
+                + (transcendTickets > 0 ? ", 초월 확정권 " + transcendTickets + "장" : "") + " 지급!");
 
         ItemStack offered = altarOfferings.remove(owner.getUniqueId());
         if (offered == null || !offered.hasItemMeta()) return;
@@ -5109,6 +5189,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 lore.add(ChatColor.RED + String.format("실패(1성 하락) 확률: %.1f%%", fail));
                 lore.add(ChatColor.DARK_RED + String.format("파괴 확률: %.1f%%", destroy));
                 lore.add("");
+                lore.add(ChatColor.GOLD + "강화 안정제가 있으면 실패 시 자동 사용 (별 유지·파괴 방지)");
                 lore.add(ChatColor.AQUA + "클릭하여 강화를 시도합니다.");
             }
             meta.setLore(lore);
@@ -5151,17 +5232,6 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         gui.setItem(15, synthBtn);
         player.openInventory(gui);
 
-        ItemStack awakenBtn = new ItemStack(Material.AMETHYST_CLUSTER);
-        ItemMeta aMeta = awakenBtn.getItemMeta();
-        if (aMeta != null) {
-            aMeta.setDisplayName(ChatColor.LIGHT_PURPLE + "장비 각성 (10★ + 초월석 1 + 별가루 10)");
-            aMeta.setLore(List.of(
-                    ChatColor.GRAY + "손에 든 10★ 장비를 각성합니다.",
-                    ChatColor.LIGHT_PURPLE + "무기/방어구/장비 고유 각성 효과 부여"
-            ));
-            awakenBtn.setItemMeta(aMeta);
-        }
-        gui.setItem(22, awakenBtn);
     }
 
     private void openGachaGUI(Player p) {
@@ -5766,25 +5836,34 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     }
 
     private void spawnRoleMob(World w, Location loc, MobRole role, int stage) {
-        LivingEntity mob;
-        switch (role) {
-            case RANGER: mob = (LivingEntity) w.spawnEntity(loc, EntityType.SKELETON); break;
-            case TANK: mob = (LivingEntity) w.spawnEntity(loc, EntityType.ZOMBIE); break;
-            case MEDIC: mob = (LivingEntity) w.spawnEntity(loc, EntityType.WITCH); break;
-            case BOSS: mob = (LivingEntity) w.spawnEntity(loc, EntityType.WITHER_SKELETON); break;
-            default: mob = (LivingEntity) w.spawnEntity(loc, EntityType.ZOMBIE); break;
+        EntityType type = pickWaveType(role, stage);
+        LivingEntity mob = (LivingEntity) w.spawnEntity(loc, type);
+
+        // 크기를 제각각으로
+        Attribute scaleAttr = attr("scale");
+        if (scaleAttr != null && mob.getAttribute(scaleAttr) != null) {
+            ThreadLocalRandom rng = ThreadLocalRandom.current();
+            double size = role == MobRole.BOSS ? 2.0 : role == MobRole.TANK ? rng.nextDouble(1.2, 1.6) : rng.nextDouble(0.7, 1.35);
+            mob.getAttribute(scaleAttr).setBaseValue(size);
         }
 
         mob.setCustomName(role.color + "[" + role.label + " Lv." + stage + "]");
         mob.setCustomNameVisible(true);
         double hp = (role == MobRole.BOSS ? 300 : (role == MobRole.TANK ? 80 : 40)) + stage * (role == MobRole.BOSS ? 60 : 15);
-        Attribute maxHpAttr5629 = attr("max_health");
-            if (maxHpAttr5629 != null && mob.getAttribute(maxHpAttr5629) != null) {
-            mob.getAttribute(maxHpAttr5629).setBaseValue(hp);
-            mob.setHealth(hp);
+        hp = Math.min(1000.0, hp * WAVE_DIFFICULTY); // 서버 최대 체력 한도를 넘지 않게
+        Attribute maxHpAttr = attr("max_health");
+        if (maxHpAttr != null && mob.getAttribute(maxHpAttr) != null) {
+            mob.getAttribute(maxHpAttr).setBaseValue(hp);
+            mob.setHealth(Math.min(hp, mob.getAttribute(maxHpAttr).getValue()));
         }
+        // 힘·저항 효과: 단계가 높을수록 더 아프고 더 단단함
+        mob.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, PotionEffect.INFINITE_DURATION, Math.min(4, 1 + stage / 3)));
+        mob.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE, PotionEffect.INFINITE_DURATION, Math.min(2, stage / 4)));
 
-        equipWaveMob(mob, role, stage);
+        switch (type) {
+            case ZOMBIE, HUSK, SKELETON, STRAY, BOGGED, WITHER_SKELETON -> equipWaveMob(mob, role, stage);
+            default -> { } // 거미·약탈자 등은 기본 무기 사용
+        }
         mob.setRemoveWhenFarAway(false);
         Attribute speedAttr = attr("movement_speed");
         if (speedAttr != null && mob.getAttribute(speedAttr) != null && (role == MobRole.RUSHER || role == MobRole.BOSS)) {
@@ -5917,29 +5996,116 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     }
 
     private void spawnWaveMobs(Location center, int stage) {
-        World w = center.getWorld();
-        if (w == null) return;
-
-        int totalCount = 10 + stage * 6; // 1단계 16마리, 10단계 70마리
         ThreadLocalRandom rng = ThreadLocalRandom.current();
+        int totalCount = 10 + stage * 6;
+        List<MobRole> queue = new ArrayList<>();
         for (int i = 0; i < totalCount; i++) {
-            double angle = (2 * Math.PI / totalCount) * i;
-            double radius = 4.0 + rng.nextDouble() * 3.0;
-            Location spawn = center.clone().add(Math.cos(angle) * radius, 0.5, Math.sin(angle) * radius);
-
-            MobRole role;
-            if (i % 10 == 0 && stage >= 3) role = MobRole.MEDIC;
-            else if (i % 5 == 0) role = MobRole.TANK;
-            else if (i % 4 == 0) role = MobRole.RANGER;
-            else role = MobRole.RUSHER;
-
-            spawnRoleMob(w, spawn, role, stage);
+            if (i % 10 == 0 && stage >= 3) queue.add(MobRole.MEDIC);
+            else if (i % 5 == 0) queue.add(MobRole.TANK);
+            else if (i % 4 == 0) queue.add(MobRole.RANGER);
+            else queue.add(MobRole.RUSHER);
         }
+        Collections.shuffle(queue);
+        int bosses = stage >= 3 ? 1 + stage / 5 : 0;
+        for (int i = 0; i < bosses; i++) queue.add(MobRole.BOSS); // 보스는 마지막에 등장
 
-        int bosses = stage >= 3 ? 1 + stage / 5 : 0; // 3~4단계 1, 5~9단계 2, 10단계 3
-        for (int i = 0; i < bosses; i++) {
-            spawnRoleMob(w, center.clone().add(i * 2 - 2, 1, 4), MobRole.BOSS, stage);
+        waveSpawnsLeft = queue.size();
+        int serial = ++waveSerial;
+        new BukkitRunnable() {
+            int index = 0;
+            int delay = 20;
+
+            @Override
+            public void run() {
+                if (!waveActive || serial != waveSerial) {
+                    cancel();
+                    return;
+                }
+                if (--delay > 0) return;
+                int batch = 1 + rng.nextInt(3); // 한 번에 1~3마리
+                for (int i = 0; i < batch && index < queue.size(); i++) {
+                    spawnRoleMob(center.getWorld(), randomWaveSpawn(center), queue.get(index++), stage);
+                    waveSpawnsLeft--;
+                }
+                delay = rng.nextInt(5, 31); // 0.25~1.5초 간격
+                if (index >= queue.size()) cancel();
+            }
+        }.runTaskTimer(this, 1L, 1L);
+    }
+
+    private Location randomWaveSpawn(Location center) {
+        ThreadLocalRandom rng = ThreadLocalRandom.current();
+        for (int attempt = 0; attempt < 12; attempt++) {
+            double angle = rng.nextDouble(Math.PI * 2);
+            double radius = rng.nextDouble(5.0, WAVE_BARRIER_RADIUS - 2.0);
+            Location loc = center.clone().add(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
+            for (int dy = 0; dy <= 5; dy++) {
+                Block feet = loc.clone().add(0, dy, 0).getBlock();
+                if (feet.isPassable() && feet.getRelative(BlockFace.UP).isPassable()
+                        && !feet.getRelative(BlockFace.DOWN).isPassable()) {
+                    return feet.getLocation().add(0.5, 0, 0.5);
+                }
+            }
         }
+        return center.clone().add(0, 1, 0);
+    }
+
+    private void tickWaveBarrier(Player owner, Location center) {
+        World world = center.getWorld();
+        for (int i = 0; i < 72; i++) {
+            double angle = Math.PI * 2 * i / 72;
+            Location point = center.clone().add(Math.cos(angle) * WAVE_BARRIER_RADIUS, 0, Math.sin(angle) * WAVE_BARRIER_RADIUS);
+            for (int y = 0; y <= 4; y += 2) {
+                world.spawnParticle(Particle.SOUL_FIRE_FLAME, point.clone().add(0, y + 0.5, 0), 1, 0, 0, 0, 0);
+            }
+        }
+        keepInside(owner, center);
+        for (UUID id : activeWaveMobs) {
+            if (Bukkit.getEntity(id) instanceof LivingEntity mob) {
+                keepInside(mob, center);
+                if (mob instanceof Mob m && m.getTarget() != owner) m.setTarget(owner);
+            }
+        }
+    }
+
+    private void keepInside(Entity entity, Location center) {
+        if (!entity.getWorld().equals(center.getWorld())) return;
+        Location at = entity.getLocation();
+        double dx = at.getX() - center.getX();
+        double dz = at.getZ() - center.getZ();
+        double dist = Math.sqrt(dx * dx + dz * dz);
+        if (dist <= WAVE_BARRIER_RADIUS) return;
+        double scale = (WAVE_BARRIER_RADIUS - 1.5) / dist;
+        at.setX(center.getX() + dx * scale);
+        at.setZ(center.getZ() + dz * scale);
+        // 벽 속에 끼지 않게, 막혀 있으면 중심으로
+        entity.teleport(at.getBlock().isPassable() ? at : center.clone().add(0, 1, 0));
+    }
+
+    private EntityType pickWaveType(MobRole role, int stage) {
+        List<EntityType> pool = new ArrayList<>();
+        switch (role) {
+            case RUSHER -> {
+                pool.addAll(List.of(EntityType.ZOMBIE, EntityType.HUSK, EntityType.SPIDER));
+                if (stage >= 3) pool.addAll(List.of(EntityType.CAVE_SPIDER, EntityType.VINDICATOR));
+            }
+            case TANK -> {
+                pool.addAll(List.of(EntityType.ZOMBIE, EntityType.HUSK));
+                if (stage >= 3) pool.add(EntityType.VINDICATOR);
+                if (stage >= 6) pool.add(EntityType.RAVAGER);
+            }
+            case RANGER -> {
+                pool.addAll(List.of(EntityType.SKELETON, EntityType.STRAY, EntityType.PILLAGER));
+                if (stage >= 3) pool.add(EntityType.BOGGED);
+                if (stage >= 5) pool.add(EntityType.BLAZE);
+            }
+            case MEDIC -> pool.add(EntityType.WITCH);
+            case BOSS -> {
+                pool.add(EntityType.WITHER_SKELETON);
+                if (stage >= 5) pool.add(EntityType.RAVAGER);
+            }
+        }
+        return pool.get(ThreadLocalRandom.current().nextInt(pool.size()));
     }
 
     private void equipWaveMob(LivingEntity mob, MobRole role, int stage) {
@@ -6124,8 +6290,13 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
             owner.sendMessage(ChatColor.RED + "이미 웨이브가 진행 중입니다.");
             return;
         }
+        if (shopSafeZoneListener.isInShopSafeZone(center)) {
+            owner.sendMessage(ChatColor.RED + "상점 안전구역에서는 웨이브를 시작할 수 없습니다.");
+            return;
+        }
         waveActive = true;
         currentWaveStage = stage;
+        waveOwnerId = owner.getUniqueId();
         activeWaveMobs.clear();
 
         Bukkit.broadcastMessage(ChatColor.DARK_RED + "⚔ [고대 웨이브] 제 " + stage + " 단계 시작! (" + owner.getName() + ")");
@@ -6138,6 +6309,14 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                     cancel();
                     return;
                 }
+                if (!owner.isOnline() || owner.isDead() || !owner.getWorld().equals(center.getWorld())
+                        || owner.getLocation().distanceSquared(center) > 64 * 64) {
+                    stopWave(true);
+                    Bukkit.broadcastMessage(ChatColor.RED + "[웨이브 실패] " + owner.getName() + "님이 쓰러지거나 전장을 벗어났습니다.");
+                    cancel();
+                    return;
+                }
+                tickWaveBarrier(owner, center);
                 for (UUID id : new HashSet<>(activeWaveMobs)) {
                     Entity ent = Bukkit.getEntity(id);
                     if (!(ent instanceof LivingEntity) || ent.isDead()) {
@@ -6146,7 +6325,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                     }
                     LivingEntity mob = (LivingEntity) ent;
                     String role = mob.getPersistentDataContainer().getOrDefault(KEY_MOB_ROLE, PersistentDataType.STRING, "");
-                    if (role.equals(MobRole.MEDIC.name()) && Math.random() < 0.25) {
+                    if (role.equals(MobRole.MEDIC.name()) && Math.random() < 0.06) {
                         for (Entity near : mob.getNearbyEntities(6, 4, 6)) {
                             if (near instanceof LivingEntity && near.getPersistentDataContainer().has(KEY_WAVE_MOB, PersistentDataType.BYTE)) {
                                 LivingEntity ally = (LivingEntity) near;
@@ -6160,13 +6339,13 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                         }
                     }
                 }
-                if (activeWaveMobs.isEmpty()) {
+                if (waveSpawnsLeft <= 0 && activeWaveMobs.isEmpty()) {
                     onWaveClear(owner, stage);
                     cancel();
                 }
             }
         };
-        waveTask.runTaskTimer(this, 40L, 40L);
+        waveTask.runTaskTimer(this, 10L, 10L);
     }
 
     private void startWaveRaid(Location origin, int wave) {
@@ -7239,8 +7418,7 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
         return true;
     }
 
-    private ItemStack rollDiamondGachaItem() {
-        int roll = ThreadLocalRandom.current().nextInt(100);
+    private ItemStack rollDiamondGachaItem(int roll) {
         List<ItemStack> pool = new ArrayList<>();
         if (roll < 45) {
             addTierGear(pool, "IRON", ChatColor.GRAY);
@@ -7307,17 +7485,73 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
     private void openDiamondGachaGUI(Player player) {
         Inventory inv = Bukkit.createInventory(null, 27, GUI_GACHA);
         inv.setItem(13, makeGuiItem(Material.DIAMOND, ChatColor.AQUA + "가챠 1회 뽑기",
-                List.of(ChatColor.YELLOW + "비용: 다이아몬드 1개", ChatColor.GRAY + "클릭하여 뽑기")));
+                List.of(ChatColor.YELLOW + "비용: 다이아몬드 1개", ChatColor.GRAY + "클릭하면 가챠 상자 지급")));
         player.openInventory(inv);
     }
 
     private void openScrollShopGUI(Player player) {
         Inventory inv = Bukkit.createInventory(null, 27, GUI_SCROLL_SHOP);
-        inv.setItem(10, createScroll("enhance", ChatColor.GOLD + "강화 주문서", "모루에서 스타포스 강화", 1));
-        inv.setItem(12, createScroll("enchant", ChatColor.LIGHT_PURPLE + "마법부여 주문서", "마법부여대에서 옵션 재설정", 1));
-        inv.setItem(14, createEchoShard(1));
-        inv.setItem(16, createSafeguard(1));
+        ItemStack enchant = createScroll("enchant", ChatColor.LIGHT_PURPLE + "마법부여 주문서", "마법부여대에서 옵션 재설정", 1);
+        inv.setItem(9, priced(enchant.clone(), "철 4개"));
+        inv.setItem(10, priced(enchant.clone(), "에메랄드 1개"));
+        ItemStack enhance = createScroll("enhance", ChatColor.GOLD + "강화 주문서", "모루에서 스타포스 강화", 1);
+        inv.setItem(12, priced(enhance.clone(), "철 16개"));
+        inv.setItem(13, priced(enhance.clone(), "금 4개"));
+        inv.setItem(14, priced(enhance.clone(), "다이아 1개"));
+        inv.setItem(16, priced(createEchoShard(1), "다이아 16개"));
         player.openInventory(inv);
+    }
+
+    private ItemStack priced(ItemStack item, String price) {
+        ItemMeta meta = item.getItemMeta();
+        if (meta != null) {
+            List<String> lore = meta.hasLore() ? new ArrayList<>(meta.getLore()) : new ArrayList<>();
+            lore.add(ChatColor.YELLOW + "가격: " + price);
+            meta.setLore(lore);
+            item.setItemMeta(meta);
+        }
+        return item;
+    }
+
+    private int countPlain(Player player, Material type) {
+        int total = 0;
+        for (ItemStack it : player.getInventory().getStorageContents()) {
+            if (it != null && it.getType() == type) total += it.getAmount();
+        }
+        return total;
+    }
+
+    private void buyFromShop(Player player, int slot) {
+        ItemStack product;
+        Map<Material, Integer> cost = new LinkedHashMap<>();
+        switch (slot) {
+            case 9, 10 -> {
+                product = createScroll("enchant", ChatColor.LIGHT_PURPLE + "마법부여 주문서", "마법부여대에서 옵션 재설정", 1);
+                if (slot == 9) cost.put(Material.IRON_INGOT, 4);
+                else cost.put(Material.EMERALD, 1);
+            }
+            case 12, 13, 14 -> {
+                product = createScroll("enhance", ChatColor.GOLD + "강화 주문서", "모루에서 스타포스 강화", 1);
+                if (slot == 12) cost.put(Material.IRON_INGOT, 16);
+                else if (slot == 13) cost.put(Material.GOLD_INGOT, 4);
+                else cost.put(Material.DIAMOND, 1);
+            }
+            case 16 -> {
+                product = createEchoShard(1);
+                cost.put(Material.DIAMOND, 16);
+            }
+            default -> { return; }
+        }
+        for (Map.Entry<Material, Integer> e : cost.entrySet()) {
+            if (countPlain(player, e.getKey()) < e.getValue()) {
+                player.sendMessage(ChatColor.RED + "[상점] 재료가 부족합니다.");
+                return;
+            }
+        }
+        cost.forEach((type, amount) -> player.getInventory().removeItem(new ItemStack(type, amount)));
+        giveOrDrop(player, product);
+        player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_YES, 1f, 1f);
+        player.sendMessage(ChatColor.GREEN + "[상점] 구매 완료!");
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -7403,22 +7637,13 @@ public class StarforcePlugin extends JavaPlugin implements CommandExecutor, TabC
                 player.sendMessage(ChatColor.RED + "[가챠] 다이아몬드 1개가 필요합니다.");
                 return;
             }
-            ItemStack prize = rollDiamondGachaItem();
-            String prizeName = getItemDisplayName(prize);
-            // 인벤토리가 가득 차면 발밑에 떨어뜨려서 상품이 사라지지 않게 함
-            player.getInventory().addItem(prize).values()
-                    .forEach(left -> player.getWorld().dropItemNaturally(player.getLocation(), left));
+            giveOrDrop(player, createGachaBox(1));
             player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1.3f);
-            player.sendMessage(ChatColor.GOLD + "[가챠] " + prizeName + ChatColor.GOLD + " 획득!");
+            player.sendMessage(ChatColor.GOLD + "[가챠] 상자를 받았습니다! 땅에 설치해서 열어보세요.");
             return;
         }
 
-        // 상점 칸만 지급 (자기 인벤토리를 클릭해 아이템이 복사되는 것 방지)
-        if (slot < 0 || slot >= event.getView().getTopInventory().getSize()) return;
-        ItemStack clicked = event.getCurrentItem();
-        if (clicked == null || clicked.getType().isAir()) return;
-        player.getInventory().addItem(clicked.clone());
-        player.sendMessage(ChatColor.GREEN + "[상점] " + getItemDisplayName(clicked) + " 지급됨.");
+        buyFromShop(player, slot);
     }
 
     private void handleTempleCommand(Player player, String[] args) {
